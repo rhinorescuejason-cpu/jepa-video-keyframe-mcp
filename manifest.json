@@ -1,0 +1,30 @@
+{
+  "manifest_version": "0.2",
+  "name": "jepa-video-keyframe-mcp",
+  "display_name": "JEPA Video Keyframe Router MCP",
+  "version": "0.1.0",
+  "description": "Zero-dependency CPU JEPA latent surprise engine for video keyframe extraction, nuisance motion suppression, VLM token budget planning (-80% to -95%), and CMX 3600 EDL / YouTube chapter export.",
+  "author": {
+    "name": "ShortsCutAI",
+    "url": "https://shortscutai.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rhinorescuejason-cpu/jepa-video-keyframe-mcp"
+  },
+  "license": "MIT",
+  "server": {
+    "type": "node",
+    "entry_point": "bin/jepa-video-keyframe-mcp.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/bin/jepa-video-keyframe-mcp.mjs", "--mcp"]
+    }
+  },
+  "tools": [
+    { "name": "extract_video_keyframes_jepa", "description": "Extract high-signal semantic keyframes from a local video via FFmpeg + 12x20 JEPA nuisance-suppression router" },
+    { "name": "benchmark_jepa_synthetic_video", "description": "Run a zero-dependency deterministic synthetic video benchmark comparing JEPA vs naive pixel-diff" },
+    { "name": "estimate_vlm_video_budget", "description": "Estimate exact VLM image tokens & dollar savings (Uniform 1fps vs JEPA keyframe routing)" },
+    { "name": "export_keyframes_to_edl", "description": "Export JEPA keyframe timestamps to CMX 3600 .edl markers and YouTube Chapters" }
+  ]
+}

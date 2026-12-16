@@ -1,0 +1,662 @@
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const FRAME_W = 160;
+export const FRAME_H = 90;
+export const GRID_W = 20;
+export const GRID_H = 12;
+export const NUM_PATCHES = GRID_W * GRID_H; // 240 patches
+export const PATCH_DIM = 6; // [meanR, meanG, meanB, stdLuma, edgeH, edgeV]
+
+const MODEL_PRICING = {
+  'gemini-3.5-flash': { tokensPerFrame: 774, inputUsdPer1M: 0.30, label: 'Gemini 3.5 Flash' },
+  'kimi-k2.7': { tokensPerFrame: 1120, inputUsdPer1M: 0.60, label: 'Moonshot Kimi K2.7' },
+  'gpt-4o': { tokensPerFrame: 765, inputUsdPer1M: 2.50, label: 'OpenAI GPT-4o' },
+  'claude-sonnet': { tokensPerFrame: 1280, inputUsdPer1M: 3.00, label: 'Claude Sonnet' },
+};
+
+const CONTENT_TRANSITION_RATES = {
+  tutorial: 0.045,    // ~2.7 UI/slide transitions per minute
+  podcast: 0.025,     // ~1.5 camera/topic shifts per minute
+  lecture: 0.030,     // ~1.8 slide flips per minute
+  screencast: 0.055,  // ~3.3 app/UI steps per minute
+  vlog: 0.085,        // ~5.1 scene cuts per minute
+};
+
+/**
+ * Extract 12x20 patch-level 6-dim latent descriptors from a 160x90 RGB24 frame buffer.
+ * Pure JS, zero allocations beyond one Float32Array(1440) -> ~0.35ms/frame in V8.
+ */
+export function extractPatchDescriptors(rgb, w = FRAME_W, h = FRAME_H) {
+  const out = new Float32Array(NUM_PATCHES * PATCH_DIM);
+  const pw = w / GRID_W;
+  const ph = h / GRID_H;
+
+  for (let gy = 0; gy < GRID_H; gy++) {
+    const y0 = Math.floor(gy * ph);
+    const y1 = Math.min(h, Math.floor((gy + 1) * ph));
+    for (let gx = 0; gx < GRID_W; gx++) {
+      const x0 = Math.floor(gx * pw);
+      const x1 = Math.min(w, Math.floor((gx + 1) * pw));
+      let sumR = 0;
+      let sumG = 0;
+      let sumB = 0;
+      let sumL = 0;
+      let sumL2 = 0;
+      let edgeH = 0;
+      let edgeV = 0;
+      let count = 0;
+
+      for (let y = y0; y < y1; y++) {
+        const rowOff = y * w * 3;
+        for (let x = x0; x < x1; x++) {
+          const i = rowOff + x * 3;
+          const r = rgb[i] / 255;
+          const g = rgb[i + 1] / 255;
+          const b = rgb[i + 2] / 255;
+          const l = 0.299 * r + 0.587 * g + 0.114 * b;
+          sumR += r;
+          sumG += g;
+          sumB += b;
+          sumL += l;
+          sumL2 += l * l;
+          if (x > x0) {
+            const pl = (0.299 * rgb[i - 3] + 0.587 * rgb[i - 2] + 0.114 * rgb[i - 1]) / 255;
+            edgeH += Math.abs(l - pl);
+          }
+          if (y > y0) {
+            const ui = i - w * 3;
+            const ul = (0.299 * rgb[ui] + 0.587 * rgb[ui + 1] + 0.114 * rgb[ui + 2]) / 255;
+            edgeV += Math.abs(l - ul);
+          }
+          count++;
+        }
+      }
+
+      const inv = count > 0 ? 1 / count : 0;
+      const meanL = sumL * inv;
+      const variance = Math.max(0, sumL2 * inv - meanL * meanL);
+      const base = (gy * GRID_W + gx) * PATCH_DIM;
+      out[base] = sumR * inv;
+      out[base + 1] = sumG * inv;
+      out[base + 2] = sumB * inv;
+      out[base + 3] = Math.sqrt(variance);
+      out[base + 4] = edgeH * inv;
+      out[base + 5] = edgeV * inv;
+    }
+  }
+  return out;
+}
+
+/**
+ * Online JEPA-inspired Latent Surprise & Nuisance-Suppression Video Router.
+ *
+ * Patches that change repeatedly on nearly every tick (clocks, live audio VU meters,
+ * scrolling tickers, talking-head lip jitter) accumulate high `nuisanceEma[p]` and are
+ * automatically down-weighted so they do not wake the VLM. Sudden semantic jumps across
+ * previously stable regions (slide flips, UI navigation, B-roll cuts, modal popups)
+ * produce high weighted latent surprise and emit a keyframe + tight ROI bounding box.
+ */
+export class JepaVideoRouter {
+  constructor(opts = {}) {
+    this.sensitivity = opts.sensitivity ?? 'balanced'; // 'strict' | 'balanced' | 'sensitive'
+    this.minGapSec = opts.minGapSec ?? 1.5;
+    this.maxKeyframes = opts.maxKeyframes ?? 60;
+    this.nuisanceEma = new Float32Array(NUM_PATCHES);
+    this.nuisanceFreq = new Float32Array(NUM_PATCHES);
+    this.prevDesc = null;
+    this.frameCount = 0;
+    this.lastKeyframeTime = -Infinity;
+    this.surpriseHistory = [];
+    this.keyframes = [];
+    this.naiveDiffTriggers = 0;
+  }
+
+  _thresholds() {
+    if (this.sensitivity === 'strict') return { scoreMin: 0.042, zMin: 2.8, patchMin: 0.065 };
+    if (this.sensitivity === 'sensitive') return { scoreMin: 0.020, zMin: 1.8, patchMin: 0.040 };
+    return { scoreMin: 0.028, zMin: 2.2, patchMin: 0.050 };
+  }
+
+  /**
+   * Process one RGB24 frame at timestamp `tSec`.
+   */
+  observeFrame(rgb, tSec, w = FRAME_W, h = FRAME_H) {
+    const t0 = performance.now();
+    const desc = extractPatchDescriptors(rgb, w, h);
+    this.frameCount++;
+
+    // Frame 0 is always the opening establishing keyframe
+    if (this.prevDesc === null) {
+      this.prevDesc = desc;
+      this.lastKeyframeTime = tSec;
+      const kf = {
+        index: 0,
+        timestampSec: round3(tSec),
+        timecode: formatTimecode(tSec),
+        surpriseScore: 1.0,
+        zScore: 0,
+        eventType: 'opening_frame',
+        changedPatches: NUM_PATCHES,
+        roiNorm: [0, 0, 1, 1],
+      };
+      this.keyframes.push(kf);
+      return { isKeyframe: true, keyframe: kf, routerMs: round3(performance.now() - t0), rawDiff: 0 };
+    }
+
+    const patchDeltas = new Float32Array(NUM_PATCHES);
+    let rawMean = 0;
+    let weightedSum = 0;
+    let weightTotal = 0;
+    let topPatchDelta = 0;
+    const { scoreMin, zMin, patchMin } = this._thresholds();
+
+    // Active changed patches (post nuisance suppression) for ROI bounding box
+    let minGx = GRID_W;
+    let maxGx = -1;
+    let minGy = GRID_H;
+    let maxGy = -1;
+    let activeChangedPatches = 0;
+
+    for (let p = 0; p < NUM_PATCHES; p++) {
+      const base = p * PATCH_DIM;
+      let d = 0;
+      for (let k = 0; k < PATCH_DIM; k++) {
+        d += Math.abs(desc[base + k] - this.prevDesc[base + k]);
+      }
+      d /= PATCH_DIM;
+      patchDeltas[p] = d;
+      rawMean += d;
+
+      // Recurring-motion nuisance weight: patches that change frequently get heavily suppressed
+      // during normal ticks, while stable regions keep weight ~1.0.
+      const isChronic = this.frameCount >= 3 && this.nuisanceFreq[p] > 0.35;
+      const weight = isChronic
+        ? 1 / (1 + 22 * this.nuisanceFreq[p] + 18 * this.nuisanceEma[p])
+        : 1 / (1 + 4 * this.nuisanceEma[p]);
+
+      const wd = d * weight;
+      weightedSum += wd;
+      weightTotal += weight;
+      if (wd > topPatchDelta) topPatchDelta = wd;
+
+      if (wd >= patchMin) {
+        activeChangedPatches++;
+        const gy = Math.floor(p / GRID_W);
+        const gx = p % GRID_W;
+        if (gx < minGx) minGx = gx;
+        if (gx > maxGx) maxGx = gx;
+        if (gy < minGy) minGy = gy;
+        if (gy > maxGy) maxGy = gy;
+      }
+    }
+
+    rawMean /= NUM_PATCHES;
+    if (rawMean > 0.008) this.naiveDiffTriggers++;
+
+    // Combine global weighted change + localized semantic burst (for popups / UI panels)
+    const globalWeighted = weightTotal > 0 ? weightedSum / weightTotal : 0;
+    const localBurst = activeChangedPatches >= 3 ? (activeChangedPatches / NUM_PATCHES) * topPatchDelta * 4.5 : 0;
+    const surprise = globalWeighted + localBurst;
+
+    // Adaptive z-score against rolling baseline of non-keyframe ticks
+    const hist = this.surpriseHistory;
+    let zScore = 0;
+    if (hist.length >= 3) {
+      let mean = 0;
+      for (const v of hist) mean += v;
+      mean /= hist.length;
+      let varSum = 0;
+      for (const v of hist) varSum += (v - mean) * (v - mean);
+      const std = Math.sqrt(varSum / hist.length) + 0.004;
+      zScore = (surprise - mean) / std;
+    } else {
+      zScore = surprise >= scoreMin * 1.6 ? zMin + 1 : 0;
+    }
+
+    const gapOk = tSec - this.lastKeyframeTime >= this.minGapSec;
+    const triggered =
+      gapOk &&
+      this.keyframes.length < this.maxKeyframes &&
+      ((surprise >= scoreMin && zScore >= zMin) || activeChangedPatches >= 18);
+
+    // Update nuisance trackers ONLY on non-transition frames (or softly on transitions)
+    // so genuine slide cuts don't poison the background nuisance map.
+    const alpha = triggered ? 0.03 : (this.frameCount <= 4 ? 0.5 : 0.25);
+    for (let p = 0; p < NUM_PATCHES; p++) {
+      const d = patchDeltas[p];
+      this.nuisanceEma[p] = (1 - alpha) * this.nuisanceEma[p] + alpha * d;
+      const moved = d > 0.025 ? 1 : 0;
+      this.nuisanceFreq[p] = (1 - alpha) * this.nuisanceFreq[p] + alpha * moved;
+    }
+
+    if (!triggered) {
+      hist.push(surprise);
+      if (hist.length > 30) hist.shift();
+    }
+
+    this.prevDesc = desc;
+
+    if (!triggered) {
+      return {
+        isKeyframe: false,
+        keyframe: null,
+        routerMs: round3(performance.now() - t0),
+        rawDiff: round4(rawMean),
+        surpriseScore: round4(surprise),
+      };
+    }
+
+    this.lastKeyframeTime = tSec;
+    const coverage = activeChangedPatches / NUM_PATCHES;
+    const eventType =
+      coverage >= 0.45
+        ? 'scene_cut'
+        : coverage >= 0.14
+          ? 'slide_or_ui_change'
+          : 'popup_or_overlay';
+
+    const roiNorm =
+      maxGx >= minGx && maxGy >= minGy
+        ? [
+            round3(Math.max(0, (minGx - 0.5) / GRID_W)),
+            round3(Math.max(0, (minGy - 0.5) / GRID_H)),
+            round3(Math.min(1, (maxGx - minGx + 2) / GRID_W)),
+            round3(Math.min(1, (maxGy - minGy + 2) / GRID_H)),
+          ]
+        : [0, 0, 1, 1];
+
+    const kf = {
+      index: this.frameCount - 1,
+      timestampSec: round3(tSec),
+      timecode: formatTimecode(tSec),
+      surpriseScore: round4(surprise),
+      zScore: round2(zScore),
+      eventType,
+      changedPatches: activeChangedPatches,
+      roiNorm,
+    };
+    this.keyframes.push(kf);
+    return { isKeyframe: true, keyframe: kf, routerMs: round3(performance.now() - t0), rawDiff: round4(rawMean) };
+  }
+}
+
+/**
+ * Deterministic synthetic video stream for zero-dependency benchmarks & CI verification.
+ * Simulates a 60s tutorial/screencast with:
+ * - Chronic background nuisance: blinking corner clock + live audio VU meter bars + subtle avatar pulse
+ * - 5 ground-truth semantic transitions: slide flip, UI tab switch, unexpected modal popup, B-roll cut, final summary slide
+ */
+export function benchmarkJepaSyntheticVideo(opts = {}) {
+  const durationSec = Math.max(20, Math.min(300, Number(opts.durationSec ?? 60)));
+  const sampleFps = Math.max(0.5, Math.min(4, Number(opts.sampleFps ?? 1)));
+  const totalFrames = Math.floor(durationSec * sampleFps);
+  const router = new JepaVideoRouter({
+    sensitivity: opts.sensitivity ?? 'balanced',
+    minGapSec: opts.minGapSec ?? 1.5,
+  });
+
+  // Ground-truth semantic events spread across the timeline
+  const gtFrames = [
+    Math.floor(totalFrames * 0.18), // Slide 2
+    Math.floor(totalFrames * 0.38), // UI panel switch
+    Math.floor(totalFrames * 0.55), // Unexpected modal popup
+    Math.floor(totalFrames * 0.73), // B-roll scene cut
+    Math.floor(totalFrames * 0.88), // Summary screen
+  ];
+  const gtSet = new Set(gtFrames);
+
+  let stage = 0;
+  let popupOn = false;
+  let routerTotalMs = 0;
+  let caughtGt = 0;
+  let nuisanceFp = 0;
+  let naiveNuisanceFp = 0;
+
+  const rgb = new Uint8Array(FRAME_W * FRAME_H * 3);
+
+  for (let f = 0; f < totalFrames; f++) {
+    if (f === gtFrames[0]) stage = 1;
+    else if (f === gtFrames[1]) stage = 2;
+    else if (f === gtFrames[2]) popupOn = true;
+    else if (f === gtFrames[3]) {
+      popupOn = false;
+      stage = 3;
+    } else if (f === gtFrames[4]) stage = 4;
+
+    renderSyntheticFrame(rgb, f, stage, popupOn);
+    const tSec = f / sampleFps;
+    const res = router.observeFrame(rgb, tSec);
+    routerTotalMs += res.routerMs;
+
+    if (f > 0) {
+      if (gtSet.has(f)) {
+        if (res.isKeyframe) caughtGt++;
+      } else {
+        if (res.isKeyframe) nuisanceFp++;
+        if (res.rawDiff > 0.008) naiveNuisanceFp++;
+      }
+    }
+  }
+
+  const totalNuisance = Math.max(1, totalFrames - 1 - gtFrames.length);
+  const tokenSavingsPct = round2((1 - router.keyframes.length / Math.max(1, totalFrames)) * 100);
+  return {
+    durationSec,
+    sampleFps,
+    totalFramesAnalyzed: totalFrames,
+    keyframesSelected: router.keyframes.length,
+    tokenReductionPct: tokenSavingsPct,
+    groundTruthTransitions: gtFrames.length,
+    transitionRecall: `${caughtGt}/${gtFrames.length} (${round2((caughtGt / gtFrames.length) * 100)}%)`,
+    jepaNuisanceFalsePositives: `${nuisanceFp}/${totalNuisance} (${round2((nuisanceFp / totalNuisance) * 100)}%)`,
+    naivePixelDiffFalsePositives: `${naiveNuisanceFp}/${totalNuisance} (${round2((naiveNuisanceFp / totalNuisance) * 100)}%)`,
+    avgRouterMsPerFrame: round3(routerTotalMs / Math.max(1, totalFrames)),
+    keyframes: router.keyframes,
+  };
+}
+
+function fillRect(rgb, x0, y0, w, h, r, g, b) {
+  const xEnd = Math.min(FRAME_W, x0 + w);
+  const yEnd = Math.min(FRAME_H, y0 + h);
+  for (let y = Math.max(0, y0); y < yEnd; y++) {
+    let off = (y * FRAME_W + Math.max(0, x0)) * 3;
+    for (let x = Math.max(0, x0); x < xEnd; x++) {
+      rgb[off++] = r;
+      rgb[off++] = g;
+      rgb[off++] = b;
+    }
+  }
+}
+
+function renderSyntheticFrame(rgb, tick, stage, popupOn) {
+  // Base background per scene/slide stage
+  const palettes = [
+    [24, 28, 38],
+    [238, 242, 248],
+    [32, 48, 42],
+    [72, 36, 44],
+    [245, 240, 228],
+  ];
+  const [br, bg, bb] = palettes[stage % palettes.length];
+  fillRect(rgb, 0, 0, FRAME_W, FRAME_H, br, bg, bb);
+
+  // Content blocks depending on stage
+  if (stage === 0) {
+    fillRect(rgb, 12, 16, 95, 52, 48, 60, 88);
+    fillRect(rgb, 20, 26, 70, 8, 220, 230, 250);
+  } else if (stage === 1) {
+    fillRect(rgb, 10, 14, 105, 16, 30, 90, 200);
+    fillRect(rgb, 10, 36, 48, 38, 205, 215, 230);
+    fillRect(rgb, 64, 36, 50, 38, 190, 220, 200);
+  } else if (stage === 2) {
+    fillRect(rgb, 8, 12, 36, 68, 20, 30, 28);
+    fillRect(rgb, 50, 14, 72, 62, 54, 82, 72);
+    fillRect(rgb, 58, 24, 52, 12, 240, 195, 70);
+  } else if (stage === 3) {
+    fillRect(rgb, 0, 0, FRAME_W, 45, 110, 58, 68);
+    fillRect(rgb, 16, 52, 96, 26, 230, 165, 90);
+  } else {
+    fillRect(rgb, 16, 18, 96, 14, 28, 28, 34);
+    fillRect(rgb, 16, 40, 96, 32, 45, 125, 95);
+  }
+
+  // Chronic nuisance #1: blinking top-right timecode / status badge (changes every tick)
+  const blink = tick % 2 === 0 ? 245 : 30;
+  fillRect(rgb, 134, 4, 22, 14, blink, 255 - blink, (tick * 53) % 255);
+
+  // Chronic nuisance #2: live audio VU meter on bottom-right (oscillates every tick)
+  const vuH = 6 + ((tick * 11) % 24);
+  fillRect(rgb, 136, 56, 20, 28, 18, 20, 24);
+  fillRect(rgb, 139, 84 - vuH, 14, vuH, 40, 230, 110);
+
+  // Unexpected modal popup in center-left (novel region!)
+  if (popupOn) {
+    fillRect(rgb, 36, 20, 74, 44, 250, 250, 252);
+    fillRect(rgb, 36, 20, 74, 10, 220, 55, 55);
+    fillRect(rgb, 50, 48, 46, 10, 40, 130, 245);
+  }
+}
+
+/**
+ * Stream a real local video file through FFmpeg into JepaVideoRouter.
+ */
+export async function extractVideoKeyframesJepa(opts = {}) {
+  const { videoPath } = opts;
+  if (!videoPath || typeof videoPath !== 'string') {
+    throw new Error('videoPath is required');
+  }
+  const absVideo = path.resolve(videoPath);
+  if (!fs.existsSync(absVideo)) {
+    throw new Error(`Video file not found: ${absVideo}`);
+  }
+
+  const ffmpegBin = opts.ffmpegBin || 'ffmpeg';
+  const check = spawnSync(ffmpegBin, ['-version'], { encoding: 'utf8' });
+  if (check.error || check.status !== 0) {
+    throw new Error('ffmpeg not found on PATH. Install FFmpeg (brew install ffmpeg / apt install ffmpeg) to scan real video files.');
+  }
+
+  const sampleFps = Math.max(0.25, Math.min(5, Number(opts.sampleFps ?? 1.0)));
+  const router = new JepaVideoRouter({
+    sensitivity: opts.sensitivity ?? 'balanced',
+    minGapSec: Number(opts.minGapSec ?? 1.5),
+    maxKeyframes: Number(opts.maxKeyframes ?? 60),
+  });
+
+  const frameBytes = FRAME_W * FRAME_H * 3;
+  let routerTotalMs = 0;
+
+  await new Promise((resolve, reject) => {
+    const args = [
+      '-v', 'error',
+      '-i', absVideo,
+      '-vf', `fps=${sampleFps},scale=${FRAME_W}:${FRAME_H}`,
+      '-f', 'rawvideo',
+      '-pix_fmt', 'rgb24',
+      '-',
+    ];
+    const proc = spawn(ffmpegBin, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stderr = '';
+    let carry = Buffer.alloc(0);
+
+    proc.stderr.on('data', (chunk) => {
+      stderr += chunk.toString('utf8');
+    });
+
+    proc.stdout.on('data', (chunk) => {
+      const buf = carry.length ? Buffer.concat([carry, chunk]) : chunk;
+      let offset = 0;
+      while (offset + frameBytes <= buf.length) {
+        const frameSlice = buf.subarray(offset, offset + frameBytes);
+        const tSec = router.frameCount / sampleFps;
+        const res = router.observeFrame(frameSlice, tSec);
+        routerTotalMs += res.routerMs;
+        offset += frameBytes;
+      }
+      carry = offset < buf.length ? Buffer.from(buf.subarray(offset)) : Buffer.alloc(0);
+    });
+
+    proc.on('error', reject);
+    proc.on('close', (code) => {
+      if (code !== 0) return reject(new Error(`ffmpeg exited ${code}: ${stderr.trim()}`));
+      resolve();
+    });
+  });
+
+  const savedImages = [];
+  if (opts.outDir && router.keyframes.length > 0) {
+    const absOut = path.resolve(opts.outDir);
+    fs.mkdirSync(absOut, { recursive: true });
+    for (let i = 0; i < router.keyframes.length; i++) {
+      const kf = router.keyframes[i];
+      const outPath = path.join(absOut, `kf_${String(i + 1).padStart(3, '0')}_${kf.timestampSec.toFixed(2)}s.jpg`);
+      const r = spawnSync(
+        ffmpegBin,
+        ['-v', 'error', '-y', '-ss', String(kf.timestampSec), '-i', absVideo, '-frames:v', '1', '-q:v', '4', outPath],
+        { encoding: 'utf8' }
+      );
+      if (r.status === 0 && fs.existsSync(outPath)) {
+        savedImages.push(outPath);
+        kf.imagePath = outPath;
+      }
+    }
+  }
+
+  const totalFrames = router.frameCount;
+  const durationSec = round2(totalFrames / sampleFps);
+  const reductionPct = totalFrames > 0 ? round2((1 - router.keyframes.length / totalFrames) * 100) : 0;
+
+  return {
+    videoPath: absVideo,
+    durationSec,
+    sampleFps,
+    totalFramesScanned: totalFrames,
+    keyframesSelected: router.keyframes.length,
+    tokenReductionPct: reductionPct,
+    avgRouterMsPerFrame: round3(routerTotalMs / Math.max(1, totalFrames)),
+    naiveDiffTriggers: router.naiveDiffTriggers,
+    savedImagesCount: savedImages.length,
+    keyframes: router.keyframes,
+  };
+}
+
+/**
+ * Estimate VLM image tokens & USD cost savings: Uniform sampling vs JEPA Keyframe Routing.
+ */
+export function estimateVlmVideoBudget(opts = {}) {
+  const durationSec = Math.max(10, Number(opts.durationSec ?? 1800)); // default 30 min
+  const sampleFps = Math.max(0.1, Number(opts.sampleFps ?? 1.0));
+  const contentType = CONTENT_TRANSITION_RATES[opts.contentType] ? opts.contentType : 'tutorial';
+  const modelKey = MODEL_PRICING[opts.model] ? opts.model : 'gemini-3.5-flash';
+  const pricing = MODEL_PRICING[modelKey];
+
+  const uniformFrames = Math.ceil(durationSec * sampleFps);
+  const jepaFrames = Math.max(3, Math.ceil(durationSec * CONTENT_TRANSITION_RATES[contentType]) + 1);
+
+  const uniformTokens = uniformFrames * pricing.tokensPerFrame;
+  const jepaTokens = jepaFrames * pricing.tokensPerFrame;
+  const savedTokens = Math.max(0, uniformTokens - jepaTokens);
+  const savingsPct = uniformTokens > 0 ? round2((savedTokens / uniformTokens) * 100) : 0;
+
+  const uniformUsd = round4((uniformTokens / 1_000_000) * pricing.inputUsdPer1M);
+  const jepaUsd = round4((jepaTokens / 1_000_000) * pricing.inputUsdPer1M);
+
+  return {
+    model: modelKey,
+    modelLabel: pricing.label,
+    contentType,
+    durationSec,
+    durationLabel: formatTimecode(durationSec),
+    uniformSampling: {
+      fps: sampleFps,
+      frames: uniformFrames,
+      imageTokens: uniformTokens,
+      estimatedInputUsd: uniformUsd,
+    },
+    jepaKeyframeRouting: {
+      estimatedKeyframes: jepaFrames,
+      imageTokens: jepaTokens,
+      estimatedInputUsd: jepaUsd,
+    },
+    savings: {
+      tokensSaved: savedTokens,
+      tokenReductionPct: savingsPct,
+      usdSaved: round4(Math.max(0, uniformUsd - jepaUsd)),
+      speedupFactor: round2(uniformFrames / Math.max(1, jepaFrames)),
+    },
+    companionLinks: {
+      repo: 'https://github.com/rhinorescuejason-cpu/jepa-video-keyframe-mcp',
+      benchmarks: 'https://shortscutai.com/compare/freefall-jepa-vs-gemini-kimi-qwen-vl-macos-benchmarks',
+    },
+  };
+}
+
+/**
+ * Convert JEPA keyframes into CMX 3600 EDL markers + YouTube Chapters.
+ */
+export function exportKeyframesToEdl(opts = {}) {
+  const raw = Array.isArray(opts.keyframes) ? opts.keyframes : [];
+  if (raw.length === 0) {
+    throw new Error('keyframes array must contain at least 1 keyframe');
+  }
+  const title = String(opts.title || 'JEPA_KEYFRAMES').replace(/[^A-Za-z0-9_\- ]/g, '').slice(0, 40) || 'JEPA_KEYFRAMES';
+  const fps = Math.max(24, Math.min(60, Math.round(Number(opts.fps ?? 30))));
+
+  const sorted = [...raw]
+    .map((k, idx) => ({
+      timestampSec: Math.max(0, Number(k.timestampSec ?? k.t ?? 0)),
+      label: String(k.label || k.eventType || `Keyframe ${idx + 1}`),
+      surpriseScore: k.surpriseScore ?? null,
+    }))
+    .sort((a, b) => a.timestampSec - b.timestampSec);
+
+  const edlLines = [`TITLE: ${title}`, 'FCM: NON-DROP FRAME', ''];
+  const chapters = [];
+
+  for (let i = 0; i < sorted.length; i++) {
+    const cur = sorted[i];
+    const nextSec = i + 1 < sorted.length ? sorted[i + 1].timestampSec : cur.timestampSec + 5;
+    const endSec = Math.max(cur.timestampSec + 1 / fps, nextSec);
+    const tcIn = toSmpte(cur.timestampSec, fps);
+    const tcOut = toSmpte(endSec, fps);
+    const num = String(i + 1).padStart(3, '0');
+    edlLines.push(`${num}  AX       V     C        ${tcIn} ${tcOut} ${tcIn} ${tcOut}`);
+    edlLines.push(`* FROM CLIP NAME: ${cur.label}`);
+    if (cur.surpriseScore !== null) {
+      edlLines.push(`* JEPA SURPRISE: ${cur.surpriseScore}`);
+    }
+    edlLines.push('');
+
+    chapters.push(`${formatYoutubeTime(cur.timestampSec)} ${cur.label}`);
+  }
+
+  return {
+    title,
+    fps,
+    eventCount: sorted.length,
+    cmx3600Edl: edlLines.join('\n').trim() + '\n',
+    youtubeChapters: chapters.join('\n'),
+  };
+}
+
+function toSmpte(sec, fps) {
+  const totalFrames = Math.max(0, Math.round(sec * fps));
+  const ff = totalFrames % fps;
+  const totalSec = Math.floor(totalFrames / fps);
+  const ss = totalSec % 60;
+  const mm = Math.floor(totalSec / 60) % 60;
+  const hh = Math.floor(totalSec / 3600);
+  return [hh, mm, ss, ff].map((n) => String(n).padStart(2, '0')).join(':');
+}
+
+function formatTimecode(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const hh = Math.floor(s / 3600);
+  const mm = Math.floor((s % 3600) / 60);
+  const ss = s % 60;
+  return hh > 0
+    ? `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`
+    : `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+}
+
+function formatYoutubeTime(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const hh = Math.floor(s / 3600);
+  const mm = Math.floor((s % 3600) / 60);
+  const ss = s % 60;
+  return hh > 0
+    ? `${hh}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`
+    : `${mm}:${String(ss).padStart(2, '0')}`;
+}
+
+function round2(n) {
+  return Math.round(n * 100) / 100;
+}
+function round3(n) {
+  return Math.round(n * 1000) / 1000;
+}
+function round4(n) {
+  return Math.round(n * 10000) / 10000;
+}

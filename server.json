@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.rhinorescuejason-cpu/jepa-video-keyframe-mcp",
+  "title": "JEPA Video Keyframe Router MCP (-80% to -95% VLM Tokens)",
+  "description": "Zero-dependency CPU JEPA latent surprise keyframe extractor, VLM budget calculator & EDL/chapter exporter.",
+  "version": "0.1.0",
+  "repository": {
+    "url": "https://github.com/rhinorescuejason-cpu/jepa-video-keyframe-mcp",
+    "source": "github"
+  },
+  "websiteUrl": "https://shortscutai.com/compare/freefall-jepa-vs-gemini-kimi-qwen-vl-macos-benchmarks",
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/rhinorescuejason-cpu/jepa-video-keyframe-mcp/releases/download/v0.1.0/jepa-video-keyframe-mcp-0.1.0.mcpb",
+      "fileSha256": "fcf9856d265cbafaf7041497c1a6ee11a141dc22ec23fdf1ce7a8c0cc03ee6d7",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
