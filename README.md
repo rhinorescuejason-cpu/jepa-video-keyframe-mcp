@@ -3,6 +3,7 @@
 > **Zero-dependency CPU JEPA Latent Surprise MCP Server & CLI — extract only high-signal semantic keyframes from long videos, suppress chronic background nuisance motion (clocks, VU meters, watermarks), export CMX 3600 `.edl` & YouTube Chapters, and cut VLM video tokens by 80–95%.**
 
 [![CI](https://github.com/rhinorescuejason-cpu/jepa-video-keyframe-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/rhinorescuejason-cpu/jepa-video-keyframe-mcp/actions/workflows/ci.yml)
+[![Glama MCP Server](https://glama.ai/mcp/servers/rhinorescuejason-cpu/jepa-video-keyframe-mcp/badges/score.svg)](https://glama.ai/mcp/servers/rhinorescuejason-cpu/jepa-video-keyframe-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](#)
 
