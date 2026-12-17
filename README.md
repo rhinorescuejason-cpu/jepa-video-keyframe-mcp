@@ -3,6 +3,7 @@
 > **Two-Tier MIT Video Keyframe, Visual Dead-Air Pacing & VLM Token-Budget MCP Server + CLI — combines a zero-dependency 0.2ms CPU Patch-EMA screencast gate (`fast-patch`) with real Meta V-JEPA 2 (`facebook/vjepa2-vitl-fpc64-256`, 326M 3D-RoPE overlapping windows + masked predictor surprise) to cut VLM video tokens by 80–95% and export CMX 3600 `.edl` & YouTube Chapters.**
 
 [![CI](https://github.com/rhinorescuejason-cpu/jepa-video-keyframe-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/rhinorescuejason-cpu/jepa-video-keyframe-mcp/actions/workflows/ci.yml)
+[![GitHub stars](https://img.shields.io/github/stars/rhinorescuejason-cpu/jepa-video-keyframe-mcp?style=social)](https://github.com/rhinorescuejason-cpu/jepa-video-keyframe-mcp/stargazers)
 [![Glama MCP Server](https://glama.ai/mcp/servers/rhinorescuejason-cpu/jepa-video-keyframe-mcp/badges/score.svg)](https://glama.ai/mcp/servers/rhinorescuejason-cpu/jepa-video-keyframe-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 [![Zero npm Dependencies](https://img.shields.io/badge/npm%20dependencies-0-brightgreen.svg)](#)
@@ -131,6 +132,10 @@ node ./bin/jepa-video-keyframe-mcp.mjs highlights --video ./podcast.mp4 --clip-s
 ```
 
 ---
+
+## Support
+
+If `jepa-video-keyframe-mcp` saved you time or VLM tokens, please consider giving it a ⭐ on [GitHub](https://github.com/rhinorescuejason-cpu/jepa-video-keyframe-mcp) — it helps others discover the project!
 
 ## License
 
