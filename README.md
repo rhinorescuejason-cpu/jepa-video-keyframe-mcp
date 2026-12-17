@@ -56,6 +56,27 @@ On off-center action switching (0–5s left `x=0.22` → 5–10s right `x=0.78`,
 
 ---
 
+## Real-World Reality Check: 10-Min Keynote vs Klap Pro (What This Repo Is — And Is Not)
+
+To avoid benchmark tunnel vision, we tested `v0.3.0` (V-JEPA 2.1 80M + FFmpeg audio RMS + local Whisper `small`) head-to-head against a paid cloud clipper (**Klap Pro**) on the exact same **10-minute 720p English conference keynote** (*Defining Sovereign AI*, FOSDEM 2026, CC-BY 2.0).
+
+**Scope clarification:** This repository is an **open-source engineering harness & MCP server** built on top of Meta's pretrained V-JEPA 2 / V-JEPA 2.1 weights and OpenAI Whisper — it is **not** a custom-trained video model, and it is **not** a drop-in replacement for a finished consumer Shorts editor on talking-head content.
+
+| Metric (10-min FOSDEM Keynote) | **Klap Pro (Cloud SaaS)** | **`jepa-video-keyframe-mcp v0.3.0` (Local M4 Max)** |
+| :--- | :--- | :--- |
+| **End-to-end time** | **8m 15s** (`1m 46s` upload + `6m 29s` processing) + ~15–20s HD export | **53.8s** (`11.48s` V-JEPA 2.1 + `33.09s` Whisper + export) |
+| **Cost / Hardware** | Paid Pro plan (browser-only, zero local setup) | `$0` local (`212.3 MB` MPS VRAM; requires local Python + FFmpeg) |
+| **Clips produced** | **12 finished Shorts** (`<30s` setting) | Top 5 ranked timestamps + 1 raw exported clip |
+| **Story / Punchline selection** | **Clearly better:** cloud LLM understood the complete joke arc (ranked the Berlin EU-citizenship punchline **#1**) and wrote an intro hook banner | **Clearly weaker:** heuristic/regex + WPM scoring without an LLM ranked a routine mid-talk transition **#1** and placed the actual joke at **#4** |
+| **Export polish (`#1` clip)** | **Publish-ready:** `1080×1920`, `30fps`, `3.56 Mbps` H.264, burned kinetic captions, intro hook text, no watermark | **Rough prototype:** `540×960`, `222 kbps` raw crop, no burned captions or title banner (exports separate `.srt`/`.ass`), and can crop slide text awkwardly on speaker+slide layouts |
+| **Objective QC findings** | Audio passed through un-normalized at **`-25.7 LUFS`** (`11.7 dB` below `-14 LUFS` Shorts target); 1 static 6s span (`00:16–00:22`) | Audio also passed through at `-24.8 LUFS` (needs `-14 LUFS` pass before publishing); flags dead-air spans automatically |
+
+### Honest Takeaway: When to Use This Repo vs a Dedicated SaaS
+- **Use `jepa-video-keyframe-mcp`** as a **local Agent preprocessing & QC harness**: cutting VLM image tokens by 80–95% on long visual/screencast/action videos, detecting smooth dissolves & visual dead-air, tracking off-center physical action where face-trackers fail, and exporting `.edl` / `.srt` / `.ass` into your own editing or LLM pipeline.
+- **Do not expect it to beat Klap / Submagic / OpusClip for 1-click talking-head Shorts.** On speech-driven keynotes and podcasts, cloud LLM punchline selection + 1080p kinetic captions + finished layout polish matter far more than raw frame speed. If you just want publish-ready vertical clips fast, a dedicated tool like [Klap](https://klap.app/?via=jason-rhinorescue) (affiliate link; code `SHORTSCUT30` for 30% off first payment) is the more practical choice—just normalize audio to `-14 LUFS` before posting.
+
+---
+
 ## MCP Tools Exposed (7 Tools)
 
 1. **`extract_video_keyframes_jepa`**: Extract keyframes + VLM token savings via `engine: "fast-patch" | "vjepa2" | "vjepa2-predictor" | "auto"`.
