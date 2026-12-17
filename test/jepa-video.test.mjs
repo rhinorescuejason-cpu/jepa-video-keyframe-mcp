@@ -78,7 +78,7 @@ test('MCP stdio protocol initialize, tools/list (7 tools), and tools/call succee
   await new Promise((resolve) => proc.on('close', resolve));
   assert.equal(responses.length, 3);
   assert.equal(responses[0].result.serverInfo.name, 'jepa-video-keyframe-mcp');
-  assert.equal(responses[0].result.serverInfo.version, '0.2.0');
+  assert.equal(responses[0].result.serverInfo.version, '0.3.0');
   assert.equal(responses[1].result.tools.length, 7);
   const toolNames = responses[1].result.tools.map((t) => t.name);
   assert.ok(toolNames.includes('reframe_video_916_vjepa21'));

@@ -523,6 +523,10 @@ async function runVjepa21ShortsWorker(mode, opts = {}) {
   if (opts.model) args.push('--model', String(opts.model));
   if (opts.clipSec) args.push('--clip-sec', String(opts.clipSec));
   if (opts.topK) args.push('--top-k', String(opts.topK));
+  if (opts.whisper) args.push('--whisper');
+  if (opts.whisperModel) args.push('--whisper-model', String(opts.whisperModel));
+  if (opts.language) args.push('--language', String(opts.language));
+  if (opts.burnCaptions) args.push('--burn-captions');
   if (opts.outMp4) args.push('--out-mp4', path.resolve(opts.outMp4));
   if (opts.outStoryboard) args.push('--out-storyboard', path.resolve(opts.outStoryboard));
   if (opts.localOnly) args.push('--local-only');

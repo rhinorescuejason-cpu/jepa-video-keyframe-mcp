@@ -61,7 +61,7 @@ On off-center action switching (0–5s left `x=0.22` → 5–10s right `x=0.78`,
 1. **`extract_video_keyframes_jepa`**: Extract keyframes + VLM token savings via `engine: "fast-patch" | "vjepa2" | "vjepa2-predictor" | "auto"`.
 2. **`analyze_visual_pacing`**: Detect **"Visual Dead-Air"** stretches (`>=6s` of static visual energy) and emit exact B-roll / jump-cut timecode recommendations.
 3. **`reframe_video_916_vjepa21`**: Zero-training **Interaction-Aware 16:9 → 9:16 Auto-Reframer** powered by **Meta V-JEPA 2.1 (80M, 212 MB VRAM)** — tracks hands/objects/actions (not just faces), suppresses corner nuisance, snaps cleanly on hard cuts, and exports vertical `.mp4` + dense heatmap storyboards.
-4. **`score_shorts_highlights_jepa`**: **Multimodal Audiovisual Shorts Highlight Scorer** fusing V-JEPA 2.1 dense visual tracks with FFmpeg 16kHz PCM audio RMS excitement & silence detection → ranked 0–100 viral-ready clips + optional Top-1 9:16 `.mp4` export.
+4. **`score_shorts_highlights_jepa`**: **Three-Track Shorts Highlight Scorer** fusing **V-JEPA 2.1 (80M)** dense visual tracks + **FFmpeg 16kHz PCM audio RMS** + optional **local Whisper** (`--whisper` — sentence-boundary snapping so clips never cut mid-sentence, dead-intro `"hey guys"` penalty, spoken hook/WPM density, and 9:16 Safe-Zone `.srt` & `.ass` viral caption export alongside the Top-1 9:16 `.mp4`).
 5. **`benchmark_jepa_synthetic_video`**: Instant zero-dependency synthetic screencast benchmark (blinking clock + VU meter + 5 cuts).
 6. **`estimate_vlm_video_budget`**: Token & USD savings calculator across `gemini-3.5-flash`, `gpt-6.3-astra`, `kimi-k2.7`, `gpt-4o`, and `claude-sonnet`.
 7. **`export_keyframes_to_edl`**: Export keyframes to **CMX 3600 `.edl`** (Premiere Pro, DaVinci Resolve, Final Cut Pro) and **YouTube Chapters**.
@@ -82,10 +82,10 @@ On off-center action switching (0–5s left `x=0.22` → 5–10s right `x=0.78`,
 }
 ```
 
-### 2. Optional: Enable Real Meta V-JEPA 2 & V-JEPA 2.1 Neural Engines (MPS / CUDA / CPU)
+### 2. Optional: Enable Real Meta V-JEPA 2, V-JEPA 2.1 & Local Whisper (MPS / CUDA / CPU)
 ```bash
 uv venv --python 3.11 .venv-jepa
-uv pip install --python .venv-jepa/bin/python torch torchvision transformers timm einops numpy pillow safetensors huggingface_hub
+uv pip install --python .venv-jepa/bin/python torch torchvision transformers timm einops numpy pillow safetensors huggingface_hub openai-whisper
 ```
 
 ### 3. CLI Examples
@@ -102,8 +102,8 @@ node ./bin/jepa-video-keyframe-mcp.mjs pacing --video ./podcast.mp4 --engine vje
 # Interaction-Aware 16:9 -> 9:16 Auto-Reframe using Meta V-JEPA 2.1 80M (212 MB VRAM)
 node ./bin/jepa-video-keyframe-mcp.mjs reframe --video ./demo.mp4 --out-mp4 ./demo_916.mp4 --out-storyboard ./heatmap.png
 
-# Score audiovisual Shorts highlights & auto-export Top #1 as a 9:16 vertical clip
-node ./bin/jepa-video-keyframe-mcp.mjs highlights --video ./podcast.mp4 --clip-sec 15 --top-k 3 --out-mp4 ./top_short_916.mp4
+# Full 3-Track Shorts Pipeline (V-JEPA 2.1 + Audio RMS + Local Whisper sentence-snapped hook + Safe-Zone .srt/.ass + 9:16 .mp4)
+node ./bin/jepa-video-keyframe-mcp.mjs highlights --video ./podcast.mp4 --clip-sec 15 --top-k 3 --whisper --out-mp4 ./top_short_916.mp4
 
 # Reproduce the 4-way M4 Max real-video benchmark
 .venv-jepa/bin/python benchmarks/run_4way_benchmark.py

@@ -11,7 +11,7 @@ import {
 
 export const SERVER_INFO = {
   name: 'jepa-video-keyframe-mcp',
-  version: '0.2.0',
+  version: '0.3.0',
 };
 
 export const TOOLS = [
@@ -130,7 +130,7 @@ export const TOOLS = [
   {
     name: 'score_shorts_highlights_jepa',
     description:
-      'Multimodal Audiovisual Shorts Highlight Scorer fusing V-JEPA 2.1 (80M) dense visual energy, Visual Dead-Air, and 9:16 subject clarity with FFmpeg 16kHz PCM audio RMS excitement & silence detection. Returns Top-K ranked viral-ready clips (0-100 breakdown) and optionally exports the #1 highlight directly as a 9:16 vertical .mp4.',
+      'Three-Track Shorts Highlight Scorer fusing V-JEPA 2.1 (80M) dense visual tracks + FFmpeg 16kHz PCM audio RMS + optional local Whisper transcription (sentence-boundary snapping, spoken hook/WPM scoring, dead-intro detection, and 9:16 Safe-Zone .srt/.ass captions). Returns Top-K ranked 0-100 clips and optionally exports Top #1 directly as a 9:16 .mp4.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -139,7 +139,11 @@ export const TOOLS = [
         topK: { type: 'number', description: 'Number of top non-overlapping highlights to return (default: 3).' },
         sampleFps: { type: 'number', description: 'Sampling rate in fps (default: 2.0).' },
         device: { type: 'string', enum: ['auto', 'mps', 'cuda', 'cpu'], description: 'Accelerator (default: auto).' },
-        outMp4: { type: 'string', description: 'Optional output path to export Top #1 highlight as a reframed 9:16 .mp4.' },
+        whisper: { type: 'boolean', description: 'Enable Track 3 local Whisper transcription, sentence-boundary snapping & Safe-Zone .srt/.ass captions.' },
+        whisperModel: { type: 'string', enum: ['auto', 'tiny', 'base', 'small', 'medium'], description: 'Local Whisper model size (default: auto — reuses ~/.cache/whisper/*.pt).' },
+        language: { type: 'string', description: 'Optional Whisper language code (e.g. en, zh).' },
+        burnCaptions: { type: 'boolean', description: 'Burn 9:16 Safe-Zone .ass captions directly into exported outMp4 when ffmpeg has libass.' },
+        outMp4: { type: 'string', description: 'Optional output path to export Top #1 highlight as a reframed 9:16 .mp4 (+ companion .srt/.ass when whisper=true).' },
         localOnly: { type: 'boolean', description: 'Require locally cached V-JEPA 2.1 weights.' },
       },
       required: ['videoPath'],

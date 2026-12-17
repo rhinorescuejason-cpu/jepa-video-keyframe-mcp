@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.rhinorescuejason-cpu/jepa-video-keyframe-mcp",
   "title": "JEPA Video Keyframe Router MCP (-80% to -95% VLM Tokens)",
-  "description": "Two-tier MIT MCP server: 0-dep 0.2ms Patch-EMA + real Meta V-JEPA 2 (326M) & V-JEPA 2.1 (80M, 212MB) keyframe extractor, visual pacing, 9:16 Interaction-Aware Auto-Reframe & audiovisual Shorts highlight scorer.",
-  "version": "0.2.0",
+  "description": "Three-track MIT Short-Form Video MCP: 0-dep 0.2ms Patch-EMA + Meta V-JEPA 2 (326M) + Meta V-JEPA 2.1 (80M, 212MB) Interaction-Aware 9:16 Auto-Reframe + FFmpeg Audio RMS + Local Whisper sentence-snapped highlights & Safe-Zone .srt/.ass captions.",
+  "version": "0.3.0",
   "repository": {
     "url": "https://github.com/rhinorescuejason-cpu/jepa-video-keyframe-mcp",
     "source": "github"
@@ -12,8 +12,8 @@
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/rhinorescuejason-cpu/jepa-video-keyframe-mcp/releases/download/v0.2.0/jepa-video-keyframe-mcp-0.2.0.mcpb",
-      "fileSha256": "3743f62c8b293963364ae134141f7fcf0830f3e45e2cd214367689102bd058ec",
+      "identifier": "https://github.com/rhinorescuejason-cpu/jepa-video-keyframe-mcp/releases/download/v0.3.0/jepa-video-keyframe-mcp-0.3.0.mcpb",
+      "fileSha256": "097062daf77e7337cf3dc370d67b74a993d17763c17e0b48b31e49b13b558746",
       "transport": {
         "type": "stdio"
       }

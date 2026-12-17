@@ -15,7 +15,7 @@ const args = process.argv.slice(2);
 if (args.length === 0 || args.includes('--mcp')) {
   startMcpStdioServer();
 } else if (args[0] === '--help' || args[0] === '-h') {
-  console.log(`jepa-video-keyframe-mcp v0.2.0 — Two-Tier JEPA Video Keyframe, 9:16 Reframe & Shorts Highlight MCP Server
+  console.log(`jepa-video-keyframe-mcp v0.3.0 — Three-Track (V-JEPA 2/2.1 + Audio + Whisper) Shorts MCP Server
 
 Usage:
   jepa-video-keyframe-mcp --mcp
@@ -23,7 +23,7 @@ Usage:
   jepa-video-keyframe-mcp extract --video <path> [--engine fast-patch|vjepa2|vjepa2-predictor|auto] [--device auto|mps|cuda|cpu] [--fps 1] [--sensitivity balanced] [--out <dir>] [--edl] [--local-only]
   jepa-video-keyframe-mcp pacing --video <path> [--engine fast-patch|vjepa2|auto] [--dead-air-min 6] [--fps 1] [--local-only]
   jepa-video-keyframe-mcp reframe --video <path> [--fps 2] [--out-mp4 <path>] [--out-storyboard <path>] [--device auto|mps|cuda|cpu] [--local-only]
-  jepa-video-keyframe-mcp highlights --video <path> [--clip-sec 15] [--top-k 3] [--fps 2] [--out-mp4 <path>] [--device auto|mps|cuda|cpu] [--local-only]
+  jepa-video-keyframe-mcp highlights --video <path> [--clip-sec 15] [--top-k 3] [--fps 2] [--whisper] [--whisper-model auto|small|medium] [--language en] [--burn-captions] [--out-mp4 <path>] [--local-only]
   jepa-video-keyframe-mcp budget --duration <sec> [--type tutorial] [--model gemini-3.5-flash] [--fps 1]
 `);
 } else {
@@ -89,6 +89,10 @@ Usage:
         topK: flags['top-k'] ? Number(flags['top-k']) : 3,
         sampleFps: flags.fps ? Number(flags.fps) : 2,
         device: flags.device || 'auto',
+        whisper: Boolean(flags.whisper),
+        whisperModel: flags['whisper-model'] || undefined,
+        language: flags.language || undefined,
+        burnCaptions: Boolean(flags['burn-captions']),
         outMp4: flags['out-mp4'] || undefined,
         localOnly: Boolean(flags['local-only']),
       });

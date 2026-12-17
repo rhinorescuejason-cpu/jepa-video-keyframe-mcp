@@ -2,7 +2,7 @@
   "manifest_version": "0.2",
   "name": "jepa-video-keyframe-mcp",
   "display_name": "JEPA Video Keyframe Router MCP",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Two-tier MIT MCP server: zero-dependency 0.2ms CPU Patch-EMA gate + real Meta V-JEPA 2 (326M) & V-JEPA 2.1 (80M, 212MB) video keyframe extractor, visual dead-air analyzer, Interaction-Aware 9:16 Auto-Reframer, audiovisual Shorts highlight scorer, and CMX 3600 EDL/YouTube chapter exporter.",
   "author": {
     "name": "ShortsCutAI",
