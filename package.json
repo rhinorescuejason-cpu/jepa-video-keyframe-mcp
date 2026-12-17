@@ -1,7 +1,7 @@
 {
   "name": "jepa-video-keyframe-mcp",
-  "version": "0.1.0",
-  "description": "Zero-dependency MIT MCP server & CLI using a 1ms/frame CPU JEPA latent surprise engine to extract high-signal video keyframes, suppress background nuisance motion, export CMX 3600 EDL/YouTube chapters, and cut VLM video tokens by 80–95%.",
+  "version": "0.2.0",
+  "description": "Two-tier MIT MCP server & CLI: zero-dependency 0.2ms CPU Patch-EMA screencast gate + real Meta V-JEPA 2 (326M 3D-RoPE) video keyframe extractor, visual dead-air pacing analyzer & CMX 3600 EDL/YouTube chapter exporter (-80% to -95% VLM tokens).",
   "type": "module",
   "license": "MIT",
   "bin": {

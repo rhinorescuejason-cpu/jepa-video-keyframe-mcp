@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 import {
+  analyzeVisualPacing,
   benchmarkJepaSyntheticVideo,
   estimateVlmVideoBudget,
   exportKeyframesToEdl,
   extractVideoKeyframesJepa,
+  reframeVideo916Vjepa21,
+  scoreShortsHighlightsJepa,
 } from '../src/jepa-video-engine.mjs';
 import { startMcpStdioServer } from '../src/mcp-server.mjs';
 
@@ -12,12 +15,15 @@ const args = process.argv.slice(2);
 if (args.length === 0 || args.includes('--mcp')) {
   startMcpStdioServer();
 } else if (args[0] === '--help' || args[0] === '-h') {
-  console.log(`jepa-video-keyframe-mcp v0.1.0 — CPU JEPA Video Keyframe Router & MCP Server
+  console.log(`jepa-video-keyframe-mcp v0.2.0 — Two-Tier JEPA Video Keyframe, 9:16 Reframe & Shorts Highlight MCP Server
 
 Usage:
   jepa-video-keyframe-mcp --mcp
   jepa-video-keyframe-mcp benchmark [--duration 60] [--fps 1] [--sensitivity balanced]
-  jepa-video-keyframe-mcp extract --video <path> [--fps 1] [--sensitivity balanced] [--out <dir>] [--edl]
+  jepa-video-keyframe-mcp extract --video <path> [--engine fast-patch|vjepa2|vjepa2-predictor|auto] [--device auto|mps|cuda|cpu] [--fps 1] [--sensitivity balanced] [--out <dir>] [--edl] [--local-only]
+  jepa-video-keyframe-mcp pacing --video <path> [--engine fast-patch|vjepa2|auto] [--dead-air-min 6] [--fps 1] [--local-only]
+  jepa-video-keyframe-mcp reframe --video <path> [--fps 2] [--out-mp4 <path>] [--out-storyboard <path>] [--device auto|mps|cuda|cpu] [--local-only]
+  jepa-video-keyframe-mcp highlights --video <path> [--clip-sec 15] [--top-k 3] [--fps 2] [--out-mp4 <path>] [--device auto|mps|cuda|cpu] [--local-only]
   jepa-video-keyframe-mcp budget --duration <sec> [--type tutorial] [--model gemini-3.5-flash] [--fps 1]
 `);
 } else {
@@ -43,14 +49,49 @@ Usage:
     } else if (cmd === 'extract') {
       const res = await extractVideoKeyframesJepa({
         videoPath: flags.video,
+        engine: flags.engine || 'fast-patch',
+        device: flags.device || 'auto',
         sampleFps: flags.fps ? Number(flags.fps) : 1,
         sensitivity: flags.sensitivity || 'balanced',
         minGapSec: flags['min-gap'] ? Number(flags['min-gap']) : 1.5,
         outDir: flags.out || undefined,
+        localOnly: Boolean(flags['local-only']),
       });
       if (flags.edl) {
         res.export = exportKeyframesToEdl({ keyframes: res.keyframes, title: 'JEPA_KEYFRAMES' });
       }
+      console.log(JSON.stringify(res, null, 2));
+    } else if (cmd === 'pacing') {
+      const res = await analyzeVisualPacing({
+        videoPath: flags.video,
+        engine: flags.engine || 'fast-patch',
+        device: flags.device || 'auto',
+        sampleFps: flags.fps ? Number(flags.fps) : 1,
+        deadAirMinSec: flags['dead-air-min'] ? Number(flags['dead-air-min']) : 6,
+        sensitivity: flags.sensitivity || 'balanced',
+        localOnly: Boolean(flags['local-only']),
+      });
+      console.log(JSON.stringify(res, null, 2));
+    } else if (cmd === 'reframe') {
+      const res = await reframeVideo916Vjepa21({
+        videoPath: flags.video,
+        sampleFps: flags.fps ? Number(flags.fps) : 2,
+        device: flags.device || 'auto',
+        outMp4: flags['out-mp4'] || undefined,
+        outStoryboard: flags['out-storyboard'] || undefined,
+        localOnly: Boolean(flags['local-only']),
+      });
+      console.log(JSON.stringify(res, null, 2));
+    } else if (cmd === 'highlights') {
+      const res = await scoreShortsHighlightsJepa({
+        videoPath: flags.video,
+        clipSec: flags['clip-sec'] ? Number(flags['clip-sec']) : 15,
+        topK: flags['top-k'] ? Number(flags['top-k']) : 3,
+        sampleFps: flags.fps ? Number(flags.fps) : 2,
+        device: flags.device || 'auto',
+        outMp4: flags['out-mp4'] || undefined,
+        localOnly: Boolean(flags['local-only']),
+      });
       console.log(JSON.stringify(res, null, 2));
     } else {
       console.error(`Unknown subcommand: ${cmd}. Use --help.`);

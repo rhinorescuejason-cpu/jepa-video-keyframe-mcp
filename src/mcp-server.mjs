@@ -1,30 +1,57 @@
 import readline from 'node:readline';
 import {
+  analyzeVisualPacing,
   benchmarkJepaSyntheticVideo,
   estimateVlmVideoBudget,
   exportKeyframesToEdl,
   extractVideoKeyframesJepa,
+  reframeVideo916Vjepa21,
+  scoreShortsHighlightsJepa,
 } from './jepa-video-engine.mjs';
 
 export const SERVER_INFO = {
   name: 'jepa-video-keyframe-mcp',
-  version: '0.1.0',
+  version: '0.2.0',
 };
 
 export const TOOLS = [
   {
     name: 'extract_video_keyframes_jepa',
     description:
-      'Scan a local video file with FFmpeg + a 12x20 patch CPU JEPA latent surprise engine that suppresses chronic background nuisance motion (clocks, VU meters, watermarks) and returns only semantic keyframes, ROI bounding boxes, and VLM token savings.',
+      'Extract semantic keyframes and cut VLM video tokens by 80–95% using a Two-Tier architecture: Tier-1 zero-dependency 12x20 Patch-EMA gate ("fast-patch", ~0.2ms/frame CPU for screencasts/UIs) or Tier-2 real Meta V-JEPA 2 ViT-L 326M ("vjepa2" / "vjepa2-predictor", 3D-RoPE overlapping windows immune to exposure flicker & smooth dissolves).',
     inputSchema: {
       type: 'object',
       properties: {
         videoPath: { type: 'string', description: 'Absolute or relative path to a local video file (.mp4, .mov, .mkv, etc.).' },
+        engine: {
+          type: 'string',
+          enum: ['fast-patch', 'vjepa2', 'vjepa2-predictor', 'auto'],
+          description: 'Backend engine: fast-patch (default 0-dep CPU), vjepa2 (real Meta V-JEPA 2 ViT-L), vjepa2-predictor (with masked predictor surprise), or auto.',
+        },
+        device: { type: 'string', enum: ['auto', 'mps', 'cuda', 'cpu'], description: 'Accelerator for vjepa2 engine (default: auto).' },
         sampleFps: { type: 'number', description: 'Sampling rate in frames per second (default: 1.0).' },
-        sensitivity: { type: 'string', enum: ['strict', 'balanced', 'sensitive'], description: 'JEPA surprise sensitivity (default: balanced).' },
+        sensitivity: { type: 'string', enum: ['strict', 'balanced', 'sensitive'], description: 'Surprise sensitivity (default: balanced).' },
         minGapSec: { type: 'number', description: 'Minimum seconds between consecutive keyframes (default: 1.5).' },
         maxKeyframes: { type: 'number', description: 'Maximum keyframes to emit (default: 60).' },
         outDir: { type: 'string', description: 'Optional output directory to save extracted JPEG keyframes.' },
+        localOnly: { type: 'boolean', description: 'When using vjepa2, require cached Hugging Face weights without network access.' },
+      },
+      required: ['videoPath'],
+    },
+  },
+  {
+    name: 'analyze_visual_pacing',
+    description:
+      'Detect "Visual Dead-Air" spans (static stretches >=6s with low visual motion) and pacing density across a video using fast-patch or real Meta V-JEPA 2, returning exact timecodes where editors should insert B-roll or jump cuts.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        videoPath: { type: 'string', description: 'Absolute or relative path to a local video file.' },
+        engine: { type: 'string', enum: ['fast-patch', 'vjepa2', 'vjepa2-predictor', 'auto'], description: 'Backend engine (default: fast-patch).' },
+        sampleFps: { type: 'number', description: 'Sampling rate in fps (default: 1.0).' },
+        deadAirMinSec: { type: 'number', description: 'Minimum seconds of low visual motion to flag as Visual Dead-Air (default: 6.0).' },
+        sensitivity: { type: 'string', enum: ['strict', 'balanced', 'sensitive'], description: 'Detection sensitivity (default: balanced).' },
+        localOnly: { type: 'boolean', description: 'Require locally cached V-JEPA 2 weights when using vjepa2.' },
       },
       required: ['videoPath'],
     },
@@ -52,7 +79,7 @@ export const TOOLS = [
         durationSec: { type: 'number', description: 'Video length in seconds (default: 1800 = 30 min).' },
         contentType: { type: 'string', enum: ['tutorial', 'podcast', 'lecture', 'screencast', 'vlog'], description: 'Video style (default: tutorial).' },
         sampleFps: { type: 'number', description: 'Baseline uniform sampling FPS (default: 1.0).' },
-        model: { type: 'string', enum: ['gemini-3.5-flash', 'kimi-k2.7', 'gpt-4o', 'claude-sonnet'], description: 'Target VLM model (default: gemini-3.5-flash).' },
+        model: { type: 'string', enum: ['gemini-3.5-flash', 'gpt-6.3-astra', 'kimi-k2.7', 'gpt-4o', 'claude-sonnet'], description: 'Target VLM model (default: gemini-3.5-flash).' },
       },
     },
   },
@@ -83,18 +110,59 @@ export const TOOLS = [
       required: ['keyframes'],
     },
   },
+  {
+    name: 'reframe_video_916_vjepa21',
+    description:
+      'Zero-training Interaction-Aware 16:9 -> 9:16 vertical Auto-Reframer powered by Meta V-JEPA 2.1 ViT-B 80M (384px, 24x24 dense patches, ~212 MB MPS VRAM). Tracks physical action & object interactions (not just faces), suppresses corner clocks/VU meters, snaps cleanly on hard scene cuts, and optionally exports a ready-to-post 9:16 .mp4 and heatmap storyboard.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        videoPath: { type: 'string', description: 'Path to local 16:9 video file.' },
+        sampleFps: { type: 'number', description: 'Sampling rate in fps (default: 2.0).' },
+        device: { type: 'string', enum: ['auto', 'mps', 'cuda', 'cpu'], description: 'Accelerator (default: auto).' },
+        outMp4: { type: 'string', description: 'Optional output path to export reframed 9:16 .mp4.' },
+        outStoryboard: { type: 'string', description: 'Optional output path for 6-frame dense heatmap storyboard .png.' },
+        localOnly: { type: 'boolean', description: 'Require locally cached V-JEPA 2.1 weights without network access.' },
+      },
+      required: ['videoPath'],
+    },
+  },
+  {
+    name: 'score_shorts_highlights_jepa',
+    description:
+      'Multimodal Audiovisual Shorts Highlight Scorer fusing V-JEPA 2.1 (80M) dense visual energy, Visual Dead-Air, and 9:16 subject clarity with FFmpeg 16kHz PCM audio RMS excitement & silence detection. Returns Top-K ranked viral-ready clips (0-100 breakdown) and optionally exports the #1 highlight directly as a 9:16 vertical .mp4.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        videoPath: { type: 'string', description: 'Path to local video file.' },
+        clipSec: { type: 'number', description: 'Target Short clip duration in seconds (default: 15).' },
+        topK: { type: 'number', description: 'Number of top non-overlapping highlights to return (default: 3).' },
+        sampleFps: { type: 'number', description: 'Sampling rate in fps (default: 2.0).' },
+        device: { type: 'string', enum: ['auto', 'mps', 'cuda', 'cpu'], description: 'Accelerator (default: auto).' },
+        outMp4: { type: 'string', description: 'Optional output path to export Top #1 highlight as a reframed 9:16 .mp4.' },
+        localOnly: { type: 'boolean', description: 'Require locally cached V-JEPA 2.1 weights.' },
+      },
+      required: ['videoPath'],
+    },
+  },
 ];
 
 export async function handleToolCall(name, args = {}) {
   switch (name) {
     case 'extract_video_keyframes_jepa':
       return await extractVideoKeyframesJepa(args);
+    case 'analyze_visual_pacing':
+      return await analyzeVisualPacing(args);
     case 'benchmark_jepa_synthetic_video':
       return benchmarkJepaSyntheticVideo(args);
     case 'estimate_vlm_video_budget':
       return estimateVlmVideoBudget(args);
     case 'export_keyframes_to_edl':
       return exportKeyframesToEdl(args);
+    case 'reframe_video_916_vjepa21':
+      return await reframeVideo916Vjepa21(args);
+    case 'score_shorts_highlights_jepa':
+      return await scoreShortsHighlightsJepa(args);
     default:
       throw new Error(`Unknown tool: ${name}`);
   }

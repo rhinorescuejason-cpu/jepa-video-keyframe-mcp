@@ -1,0 +1,346 @@
+{
+  "device": "mps",
+  "dtype": "torch.float16",
+  "suites": [
+    {
+      "id": "suite1_real_multiscene",
+      "label": "Real 50s Multi-Scene Action Footage (5 Kinetics clips)",
+      "durationSec": 50.0,
+      "gtCuts": [
+        10.0,
+        20.0,
+        30.0,
+        40.0
+      ],
+      "methods": {
+        "ffmpeg_scdet": {
+          "detectedCount": 16,
+          "tp": 4,
+          "fp": 12,
+          "fn": 0,
+          "precision": 0.25,
+          "recall": 1.0,
+          "f1": 0.4,
+          "detectedTimes": [
+            10.0,
+            20.0,
+            30.0,
+            40.0,
+            40.4,
+            40.47,
+            41.2,
+            41.67,
+            42.93,
+            44.2,
+            44.27,
+            45.47,
+            45.53,
+            46.73,
+            48.0,
+            49.27
+          ],
+          "wallSec": 0.119
+        },
+        "fast_patch_v01": {
+          "detectedCount": 9,
+          "tp": 4,
+          "fp": 5,
+          "fn": 0,
+          "precision": 0.444,
+          "recall": 1.0,
+          "f1": 0.615,
+          "detectedTimes": [
+            2,
+            4,
+            9,
+            20,
+            30,
+            32,
+            36,
+            40,
+            42
+          ],
+          "wallSec": 0.164
+        },
+        "siglip_base_224": {
+          "detectedCount": 9,
+          "tp": 4,
+          "fp": 5,
+          "fn": 0,
+          "precision": 0.444,
+          "recall": 1.0,
+          "f1": 0.615,
+          "detectedTimes": [
+            3.0,
+            10.0,
+            20.0,
+            30.0,
+            40.0,
+            42.0,
+            45.0,
+            47.0,
+            49.0
+          ],
+          "wallSec": 0.19
+        },
+        "vjepa2_vitl_enc": {
+          "detectedCount": 5,
+          "tp": 4,
+          "fp": 1,
+          "fn": 0,
+          "precision": 0.8,
+          "recall": 1.0,
+          "f1": 0.889,
+          "detectedTimes": [
+            2.0,
+            10.0,
+            20.0,
+            30.0,
+            40.0
+          ],
+          "wallSec": 0.887,
+          "msPerFrame": 17.74,
+          "deadAirSegments": 1
+        },
+        "vjepa2_vitl_predictor": {
+          "detectedCount": 5,
+          "tp": 4,
+          "fp": 1,
+          "fn": 0,
+          "precision": 0.8,
+          "recall": 1.0,
+          "f1": 0.889,
+          "detectedTimes": [
+            2.0,
+            10.0,
+            20.0,
+            30.0,
+            40.0
+          ],
+          "wallSec": 7.611,
+          "msPerFrame": 152.23
+        }
+      }
+    },
+    {
+      "id": "suite2_real_nuisance_flicker",
+      "label": "Real 50s Footage + Auto-Exposure Flicker + Clock + VU Meter",
+      "durationSec": 50.0,
+      "gtCuts": [
+        10.0,
+        20.0,
+        30.0,
+        40.0
+      ],
+      "methods": {
+        "ffmpeg_scdet": {
+          "detectedCount": 16,
+          "tp": 4,
+          "fp": 12,
+          "fn": 0,
+          "precision": 0.25,
+          "recall": 1.0,
+          "f1": 0.4,
+          "detectedTimes": [
+            10.0,
+            20.0,
+            30.0,
+            40.0,
+            40.4,
+            40.47,
+            41.2,
+            41.67,
+            42.93,
+            44.2,
+            44.27,
+            45.47,
+            45.53,
+            46.73,
+            48.0,
+            49.27
+          ],
+          "wallSec": 0.114
+        },
+        "fast_patch_v01": {
+          "detectedCount": 2,
+          "tp": 0,
+          "fp": 2,
+          "fn": 4,
+          "precision": 0.0,
+          "recall": 0.0,
+          "f1": 0.0,
+          "detectedTimes": [
+            2,
+            4
+          ],
+          "wallSec": 0.16
+        },
+        "siglip_base_224": {
+          "detectedCount": 8,
+          "tp": 4,
+          "fp": 4,
+          "fn": 0,
+          "precision": 0.5,
+          "recall": 1.0,
+          "f1": 0.667,
+          "detectedTimes": [
+            10.0,
+            20.0,
+            30.0,
+            40.0,
+            42.0,
+            45.0,
+            47.0,
+            49.0
+          ],
+          "wallSec": 0.19
+        },
+        "vjepa2_vitl_enc": {
+          "detectedCount": 5,
+          "tp": 4,
+          "fp": 1,
+          "fn": 0,
+          "precision": 0.8,
+          "recall": 1.0,
+          "f1": 0.889,
+          "detectedTimes": [
+            2.0,
+            10.0,
+            20.0,
+            30.0,
+            40.0
+          ],
+          "wallSec": 0.887,
+          "msPerFrame": 17.73,
+          "deadAirSegments": 0
+        },
+        "vjepa2_vitl_predictor": {
+          "detectedCount": 5,
+          "tp": 4,
+          "fp": 1,
+          "fn": 0,
+          "precision": 0.8,
+          "recall": 1.0,
+          "f1": 0.889,
+          "detectedTimes": [
+            2.0,
+            10.0,
+            20.0,
+            30.0,
+            40.0
+          ],
+          "wallSec": 7.581,
+          "msPerFrame": 151.61
+        }
+      }
+    },
+    {
+      "id": "suite3_real_dissolves",
+      "label": "Real 44s Smooth 1.5s Cross-Dissolves (FFmpeg scdet Killer)",
+      "durationSec": 44.0,
+      "gtCuts": [
+        9.25,
+        17.75,
+        26.25,
+        34.75
+      ],
+      "methods": {
+        "ffmpeg_scdet": {
+          "detectedCount": 9,
+          "tp": 1,
+          "fp": 8,
+          "fn": 3,
+          "precision": 0.111,
+          "recall": 0.25,
+          "f1": 0.154,
+          "detectedTimes": [
+            35.67,
+            36.93,
+            38.2,
+            38.27,
+            39.47,
+            39.53,
+            40.73,
+            42.0,
+            43.27
+          ],
+          "wallSec": 0.11
+        },
+        "fast_patch_v01": {
+          "detectedCount": 7,
+          "tp": 4,
+          "fp": 3,
+          "fn": 0,
+          "precision": 0.571,
+          "recall": 1.0,
+          "f1": 0.727,
+          "detectedTimes": [
+            2,
+            4,
+            9,
+            17,
+            26,
+            28,
+            34
+          ],
+          "wallSec": 0.153
+        },
+        "siglip_base_224": {
+          "detectedCount": 7,
+          "tp": 4,
+          "fp": 3,
+          "fn": 0,
+          "precision": 0.571,
+          "recall": 1.0,
+          "f1": 0.727,
+          "detectedTimes": [
+            9.0,
+            18.0,
+            26.0,
+            35.0,
+            39.0,
+            41.0,
+            43.0
+          ],
+          "wallSec": 0.176
+        },
+        "vjepa2_vitl_enc": {
+          "detectedCount": 4,
+          "tp": 3,
+          "fp": 1,
+          "fn": 1,
+          "precision": 0.75,
+          "recall": 0.75,
+          "f1": 0.75,
+          "detectedTimes": [
+            2.0,
+            18.0,
+            26.0,
+            34.0
+          ],
+          "wallSec": 0.739,
+          "msPerFrame": 16.79,
+          "deadAirSegments": 0
+        },
+        "vjepa2_vitl_predictor": {
+          "detectedCount": 5,
+          "tp": 4,
+          "fp": 1,
+          "fn": 0,
+          "precision": 0.8,
+          "recall": 1.0,
+          "f1": 0.889,
+          "detectedTimes": [
+            2.0,
+            10.0,
+            18.0,
+            26.0,
+            34.0
+          ],
+          "wallSec": 6.321,
+          "msPerFrame": 143.65
+        }
+      }
+    }
+  ]
+}

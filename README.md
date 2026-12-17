@@ -1,54 +1,76 @@
 # jepa-video-keyframe-mcp
 
-> **Zero-dependency CPU JEPA Latent Surprise MCP Server & CLI — extract only high-signal semantic keyframes from long videos, suppress chronic background nuisance motion (clocks, VU meters, watermarks), export CMX 3600 `.edl` & YouTube Chapters, and cut VLM video tokens by 80–95%.**
+> **Two-Tier MIT Video Keyframe, Visual Dead-Air Pacing & VLM Token-Budget MCP Server + CLI — combines a zero-dependency 0.2ms CPU Patch-EMA screencast gate (`fast-patch`) with real Meta V-JEPA 2 (`facebook/vjepa2-vitl-fpc64-256`, 326M 3D-RoPE overlapping windows + masked predictor surprise) to cut VLM video tokens by 80–95% and export CMX 3600 `.edl` & YouTube Chapters.**
 
 [![CI](https://github.com/rhinorescuejason-cpu/jepa-video-keyframe-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/rhinorescuejason-cpu/jepa-video-keyframe-mcp/actions/workflows/ci.yml)
 [![Glama MCP Server](https://glama.ai/mcp/servers/rhinorescuejason-cpu/jepa-video-keyframe-mcp/badges/score.svg)](https://glama.ai/mcp/servers/rhinorescuejason-cpu/jepa-video-keyframe-mcp)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
-[![Zero Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](#)
+[![Zero npm Dependencies](https://img.shields.io/badge/npm%20dependencies-0-brightgreen.svg)](#)
 
 📖 **Related M4 Max JEPA Benchmarks:** [shortscutai.com/compare/freefall-jepa-vs-gemini-kimi-qwen-vl-macos-benchmarks](https://shortscutai.com/compare/freefall-jepa-vs-gemini-kimi-qwen-vl-macos-benchmarks)  
-⚡ **Companion Desktop Agent Upgrade & JEPA Proxy:** [rhinorescuejason-cpu/freefall-jepa](https://github.com/rhinorescuejason-cpu/freefall-jepa)
+⚡ **Companion Desktop Agent & JEPA Vision Router:** [rhinorescuejason-cpu/freefall-jepa](https://github.com/rhinorescuejason-cpu/freefall-jepa)
 
 ---
 
-## Why This Exists
+## Honest Two-Tier Architecture (Why Both Engines Exist)
 
-Sending uniform 1fps frames from a 30-minute tutorial, podcast, or screen recording to a Vision-Language Model wastes **1,800+ image tokens×frames** on static slides, blinking timecodes, audio VU meters, and subtle talking-head jitter.
+Sending uniform 1fps frames from a 30-minute video to a VLM burns **1,800+ images (~1.39M tokens)** and slams straight into context/billing cliffs (like GPT-6.3 Astra's 272K tier). Rather than pretending a heuristic pixel filter is a neural world model—or forcing every user to install PyTorch just to scan a screencast—`v0.2.0` ships an honest **Two-Tier** design:
 
-Inspired by **JEPA (Joint Embedding Predictive Architecture)**, `jepa-video-keyframe-mcp` runs a lightweight **12×20 patch 6-dim latent surprise engine** locally in pure Node.js (**<1 ms/frame on CPU, 0 npm dependencies**):
-
-- **Automatic Nuisance Suppression**: Patches that flicker continuously (corner clocks, live audio bars, watermarks, ticker banners) are dynamically down-weighted so they trigger **0% false positives** (vs **100% false positives** on naive pixel-diff).
-- **Semantic Surprise Detection**: Sudden state jumps across stable regions (slide flips, UI navigation, B-roll cuts, modal popups) emit exact timestamps, z-scores, and normalized ROI bounding boxes (`[x, y, w, h]`).
-- **Direct NLE & YouTube Export**: Converts selected keyframes into **CMX 3600 `.edl`** (Premiere Pro, DaVinci Resolve, Final Cut Pro) and **YouTube Chapters (`0:00 ...`)**.
+1. **Tier 1 — `fast-patch` (Default, 0 npm deps, ~0.2 ms/frame CPU)**:
+   - A JEPA-inspired **12×20 patch 6-dim descriptor (`RGB + luma std + H/V edges`) with per-patch chronic nuisance EMA suppression**.
+   - **Best for:** Screencasts, tutorials, slide decks, and NLE recordings with blinking corner clocks or audio VU meters (`5/5` recall, `0/54` nuisance FP on synthetic UI streams).
+   - **Honest limit:** Collapses (`F1 = 0.000` below) under **global auto-exposure flicker** on real camera footage because all 240 patches get marked as chronic nuisance.
+2. **Tier 2 — `vjepa2` & `vjepa2-predictor` (Real Meta V-JEPA 2 ViT-L, 326M params, 644.7 MB MPS VRAM)**:
+   - Runs official **`facebook/vjepa2-vitl-fpc64-256`** via [`python/vjepa_worker.py`](./python/vjepa_worker.py) using **50%-overlapping 16-frame 3D-RoPE sliding windows** (eliminating chunk-boundary seam artifacts at 16s/32s/48s) and **prominence peak picking**; optional `--use-predictor` computes true **masked latent prediction error** in LayerNorm space.
+   - **Best for:** Real camera footage, handheld vlogs, multi-scene podcasts, auto-exposure flicker, and smooth 1.5s cross-dissolves where FFmpeg `scdet` and hand-crafted patch filters fail.
 
 ---
 
-## Verified Benchmark Results (Deterministic 60s Stream & 30-Min Budget)
+## Reproducible 4-Way Real-Video Benchmark (Apple M4 Max, MPS FP16)
 
-| Metric | Naive 1fps / Pixel-Diff | **JEPA Video Keyframe Router** | Savings |
+Benchmarked on **5 real Kinetics-mini action clips** stitched into 3 reproducible test suites with exact millisecond ground-truth boundaries (`benchmarks/run_4way_benchmark.py`, full raw JSON in [`benchmarks/benchmark_4way_m4max_20261217.json`](./benchmarks/benchmark_4way_m4max_20261217.json)):
+
+| Suite (Real Footage) | **FFmpeg `scdet`** | **`fast-patch` (v0.1 CPU)** | **SigLIP-Base-224 (MPS)** | **Meta V-JEPA 2 Enc (MPS)** | **Meta V-JEPA 2 + Predictor (MPS)** |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **1. Real 50s Multi-Scene Action** (4 cuts) | F1 `0.400` (4 TP, 12 FP) · `0.12s` | F1 `0.615` (4 TP, 5 FP) · `0.16s` | F1 `0.615` (4 TP, 5 FP) · `0.19s` | **F1 `0.889`** (4 TP, 1 FP) · `0.89s` | **F1 `0.889`** (4 TP, 1 FP) · `7.61s` |
+| **2. Real 50s + Exposure Flicker + Clock + VU** | F1 `0.400` (4 TP, 12 FP) · `0.11s` | F1 `0.000` (0 TP, 2 FP) · `0.16s` | F1 `0.667` (4 TP, 4 FP) · `0.19s` | **F1 `0.889`** (4 TP, 1 FP) · `0.89s` | **F1 `0.889`** (4 TP, 1 FP) · `7.58s` |
+| **3. Real 44s Smooth 1.5s Cross-Dissolves** | F1 `0.154` (1 TP, 8 FP) · `0.11s` | F1 `0.727` (4 TP, 3 FP) · `0.15s` | F1 `0.727` (4 TP, 3 FP) · `0.18s` | F1 `0.750` (3 TP, 1 FP) · `0.74s` | **F1 `0.889`** (4 TP, 1 FP) · `6.32s` |
+
+### Key Engineering Takeaways
+- **Real V-JEPA 2 Encoder (`17.7 ms/frame` overlapped / `12.3 ms/frame` non-overlapped, `644.7 MB` MPS memory)** is **completely immune** to global auto-exposure flicker, blinking corner clocks, audio VU meters, and rapid intra-scene camera motion (`marching.mp4`, which triggered 12 FFmpeg FPs and 5 SigLIP FPs).
+- **True Masked JEPA Predictor Surprise (`vjepa2-predictor`)** caught **4/4 smooth 1.5s cross-dissolves** (`F1 = 0.889`), outperforming FFmpeg `scdet` (`F1 = 0.154`), SigLIP (`0.727`), and even encoder-only V-JEPA 2 (`0.750`).
+- **Critical V-JEPA 2 Engineering Gotcha Solved:** Non-overlapping 16-frame chunks reset 3D-RoPE coordinates at `t=0`, creating artificial spike seams at multiples of 16 frames (`16s`, `32s`, `48s`). Our `python/vjepa_worker.py` uses **50%-overlapping windows** and computes tubelet divergence strictly inside each shared RoPE window, eliminating 100% of chunk-seam false positives.
+
+---
+
+## V-JEPA 2.1 (80M, 212 MB) Interaction-Aware 9:16 Auto-Reframe Benchmark
+
+On off-center action switching (0–5s left `x=0.22` → 5–10s right `x=0.78`, where face-only or center cropping cuts off the action) on Apple M4 Max MPS:
+
+| Metric | Naive Center Crop | **V-JEPA 2 ViT-L (326M, 16×16)** | **V-JEPA 2.1 ViT-B (80M, 24×24 Dense)** |
 | :--- | :---: | :---: | :---: |
-| **Synthetic 60s Transition Recall** | 5 / 5 | **5 / 5 (100%)** | Zero missed cuts |
-| **Background Nuisance False Positives** | 54 / 54 (100%) | **0 / 54 (0.0%)** | **-100% noise wakeups** |
-| **Keyframes Sent to VLM (60s video)** | 60 frames | **6 frames** | **-90.0% VLM tokens** |
-| **30-Min Tutorial (Gemini 3.5 Flash)** | 1,800 frames (`1.39M` tokens) | **82 keyframes (`63.5k` tokens)** | **-95.4% tokens (21.9× fewer)** |
-| **Local CPU Overhead** | — | **< 1 ms / frame** | Zero GPU required |
+| **MPS VRAM Allocated** | — | `622.7 MB` | **`212.3 MB` (-66% VRAM)** |
+| **Spatial Sharpness (Peak/Mean)** | — | `3.935` | **`5.550` (+41% sharper)** |
+| **9:16 Interaction Focus Captured** | `21.84%` | `39.66%` | **`81.73%` (+59.9% over center!)** |
+| **Cut-Snap Gimbal Stability** | — | `0.0777` shift/step | **`0.0047` shift/step (tripod-steady + exact `t=5.0s` snap)** |
 
 ---
 
-## MCP Tools Exposed (4 Tools)
+## MCP Tools Exposed (7 Tools)
 
-1. **`extract_video_keyframes_jepa`**: Streams any local video (`.mp4`, `.mov`, `.mkv`) via FFmpeg raw RGB24 pipe into the 12×20 JEPA router → returns keyframe timestamps, surprise z-scores, ROI boxes, token savings %, and optional saved JPEG frames.
-2. **`benchmark_jepa_synthetic_video`**: Zero-dependency synthetic benchmark proving 100% transition recall & 0% nuisance FPs on blinking clocks + live audio VU meters.
-3. **`estimate_vlm_video_budget`**: Exact token & USD calculator comparing uniform 1fps sampling vs JEPA routing across `gemini-3.5-flash`, `kimi-k2.7`, `gpt-4o`, and `claude-sonnet`.
-4. **`export_keyframes_to_edl`**: Exports JEPA keyframes to **CMX 3600 `.edl`** and **YouTube Chapters**.
+1. **`extract_video_keyframes_jepa`**: Extract keyframes + VLM token savings via `engine: "fast-patch" | "vjepa2" | "vjepa2-predictor" | "auto"`.
+2. **`analyze_visual_pacing`**: Detect **"Visual Dead-Air"** stretches (`>=6s` of static visual energy) and emit exact B-roll / jump-cut timecode recommendations.
+3. **`reframe_video_916_vjepa21`**: Zero-training **Interaction-Aware 16:9 → 9:16 Auto-Reframer** powered by **Meta V-JEPA 2.1 (80M, 212 MB VRAM)** — tracks hands/objects/actions (not just faces), suppresses corner nuisance, snaps cleanly on hard cuts, and exports vertical `.mp4` + dense heatmap storyboards.
+4. **`score_shorts_highlights_jepa`**: **Multimodal Audiovisual Shorts Highlight Scorer** fusing V-JEPA 2.1 dense visual tracks with FFmpeg 16kHz PCM audio RMS excitement & silence detection → ranked 0–100 viral-ready clips + optional Top-1 9:16 `.mp4` export.
+5. **`benchmark_jepa_synthetic_video`**: Instant zero-dependency synthetic screencast benchmark (blinking clock + VU meter + 5 cuts).
+6. **`estimate_vlm_video_budget`**: Token & USD savings calculator across `gemini-3.5-flash`, `gpt-6.3-astra`, `kimi-k2.7`, `gpt-4o`, and `claude-sonnet`.
+7. **`export_keyframes_to_edl`**: Export keyframes to **CMX 3600 `.edl`** (Premiere Pro, DaVinci Resolve, Final Cut Pro) and **YouTube Chapters**.
 
 ---
 
 ## Quick Start
 
-### Use as an MCP Server (Claude Desktop, Cursor, Antigravity, Windsurf, Cline)
-
+### 1. Zero-Dependency MCP Server (Default `fast-patch` mode)
 ```json
 {
   "mcpServers": {
@@ -60,17 +82,31 @@ Inspired by **JEPA (Joint Embedding Predictive Architecture)**, `jepa-video-keyf
 }
 ```
 
-### Use from CLI
-
+### 2. Optional: Enable Real Meta V-JEPA 2 & V-JEPA 2.1 Neural Engines (MPS / CUDA / CPU)
 ```bash
-# 1. Run instant zero-dependency JEPA benchmark
+uv venv --python 3.11 .venv-jepa
+uv pip install --python .venv-jepa/bin/python torch torchvision transformers timm einops numpy pillow safetensors huggingface_hub
+```
+
+### 3. CLI Examples
+```bash
+# Instant zero-dependency screencast benchmark
 node ./bin/jepa-video-keyframe-mcp.mjs benchmark --duration 60
 
-# 2. Extract high-signal keyframes + CMX 3600 EDL from a real video (requires ffmpeg)
-node ./bin/jepa-video-keyframe-mcp.mjs extract --video ./recording.mp4 --fps 1 --out ./keyframes --edl
+# Extract keyframes with REAL Meta V-JEPA 2 (auto-detects .venv-jepa & MPS/CUDA)
+node ./bin/jepa-video-keyframe-mcp.mjs extract --video ./vlog.mp4 --engine vjepa2 --edl
 
-# 3. Estimate VLM token & cost savings for a 30-minute tutorial
-node ./bin/jepa-video-keyframe-mcp.mjs budget --duration 1800 --type tutorial --model gemini-3.5-flash
+# Detect Visual Dead-Air spans (>=6s without visual change) for Shorts retention
+node ./bin/jepa-video-keyframe-mcp.mjs pacing --video ./podcast.mp4 --engine vjepa2 --dead-air-min 6
+
+# Interaction-Aware 16:9 -> 9:16 Auto-Reframe using Meta V-JEPA 2.1 80M (212 MB VRAM)
+node ./bin/jepa-video-keyframe-mcp.mjs reframe --video ./demo.mp4 --out-mp4 ./demo_916.mp4 --out-storyboard ./heatmap.png
+
+# Score audiovisual Shorts highlights & auto-export Top #1 as a 9:16 vertical clip
+node ./bin/jepa-video-keyframe-mcp.mjs highlights --video ./podcast.mp4 --clip-sec 15 --top-k 3 --out-mp4 ./top_short_916.mp4
+
+# Reproduce the 4-way M4 Max real-video benchmark
+.venv-jepa/bin/python benchmarks/run_4way_benchmark.py
 ```
 
 ---

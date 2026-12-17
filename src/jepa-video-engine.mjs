@@ -1,6 +1,12 @@
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..');
+const VJEPA_WORKER_PATH = path.join(REPO_ROOT, 'python', 'vjepa_worker.py');
+const VJEPA21_SHORTS_PATH = path.join(REPO_ROOT, 'python', 'vjepa21_shorts_engine.py');
 
 export const FRAME_W = 160;
 export const FRAME_H = 90;
@@ -10,7 +16,8 @@ export const NUM_PATCHES = GRID_W * GRID_H; // 240 patches
 export const PATCH_DIM = 6; // [meanR, meanG, meanB, stdLuma, edgeH, edgeV]
 
 const MODEL_PRICING = {
-  'gemini-3.5-flash': { tokensPerFrame: 774, inputUsdPer1M: 0.30, label: 'Gemini 3.5 Flash' },
+  'gemini-3.5-flash': { tokensPerFrame: 774, inputUsdPer1M: 1.50, label: 'Gemini 3.5 Flash' },
+  'gpt-6.3-astra': { tokensPerFrame: 1024, inputUsdPer1M: 2.50, label: 'GPT-6.3 Astra (under 272K tier)' },
   'kimi-k2.7': { tokensPerFrame: 1120, inputUsdPer1M: 0.60, label: 'Moonshot Kimi K2.7' },
   'gpt-4o': { tokensPerFrame: 765, inputUsdPer1M: 2.50, label: 'OpenAI GPT-4o' },
   'claude-sonnet': { tokensPerFrame: 1280, inputUsdPer1M: 3.00, label: 'Claude Sonnet' },
@@ -420,7 +427,148 @@ function renderSyntheticFrame(rgb, tick, stage, popupOn) {
 }
 
 /**
- * Stream a real local video file through FFmpeg into JepaVideoRouter.
+ * Resolve Python interpreter capable of running python/vjepa_worker.py (torch + transformers).
+ */
+export function resolveVjepaPython(explicitPython) {
+  const candidates = [
+    explicitPython,
+    process.env.JEPA_PYTHON,
+    path.join(REPO_ROOT, '.venv-jepa', 'bin', 'python'),
+    path.join(REPO_ROOT, '.venv-jepa', 'Scripts', 'python.exe'),
+    'python3',
+  ].filter(Boolean);
+
+  for (const py of candidates) {
+    if (py.includes(path.sep) && !fs.existsSync(py)) continue;
+    const probe = spawnSync(py, ['-c', 'import torch, transformers, numpy'], { encoding: 'utf8', timeout: 8000 });
+    if (!probe.error && probe.status === 0) return py;
+  }
+  return null;
+}
+
+/**
+ * Run real Meta V-JEPA 2 (facebook/vjepa2-vitl-fpc64-256) via python/vjepa_worker.py.
+ */
+export async function runRealVjepa2Worker(opts = {}) {
+  const py = resolveVjepaPython(opts.pythonBin);
+  if (!py) {
+    throw new Error(
+      'Real V-JEPA 2 engine requires Python with torch + transformers. Create .venv-jepa (uv venv --python 3.11 .venv-jepa && uv pip install torch torchvision transformers timm einops numpy pillow) or pass engine="fast-patch" for zero-dependency CPU mode.'
+    );
+  }
+  if (!fs.existsSync(VJEPA_WORKER_PATH)) {
+    throw new Error(`V-JEPA worker script missing: ${VJEPA_WORKER_PATH}`);
+  }
+  const absVideo = path.resolve(opts.videoPath);
+  const args = [
+    VJEPA_WORKER_PATH,
+    '--video', absVideo,
+    '--fps', String(opts.sampleFps ?? 1.0),
+    '--sensitivity', String(opts.sensitivity ?? 'balanced'),
+    '--min-gap', String(opts.minGapSec ?? 1.5),
+    '--max-keyframes', String(opts.maxKeyframes ?? 60),
+    '--dead-air-min', String(opts.deadAirMinSec ?? 6.0),
+    '--device', String(opts.device ?? 'auto'),
+  ];
+  if (opts.model) args.push('--model', String(opts.model));
+  if (opts.usePredictor || opts.engine === 'vjepa2-predictor') args.push('--use-predictor');
+  if (opts.localOnly) args.push('--local-only');
+  if (opts.outDir) args.push('--out-dir', path.resolve(opts.outDir));
+
+  return await new Promise((resolve, reject) => {
+    const proc = spawn(py, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    proc.stdout.on('data', (c) => { stdout += c.toString('utf8'); });
+    proc.stderr.on('data', (c) => { stderr += c.toString('utf8'); });
+    proc.on('error', reject);
+    proc.on('close', (code) => {
+      if (code !== 0) {
+        return reject(new Error(`vjepa_worker exited ${code}: ${stderr.trim() || stdout.trim()}`));
+      }
+      try {
+        resolve(JSON.parse(stdout));
+      } catch (err) {
+        reject(new Error(`Failed to parse vjepa_worker JSON: ${err.message}\nRaw: ${stdout.slice(0, 400)}`));
+      }
+    });
+  });
+}
+
+async function runVjepa21ShortsWorker(mode, opts = {}) {
+  const { videoPath } = opts;
+  if (!videoPath || typeof videoPath !== 'string') {
+    throw new Error('videoPath is required');
+  }
+  const absVideo = path.resolve(videoPath);
+  if (!fs.existsSync(absVideo)) {
+    throw new Error(`Video file not found: ${absVideo}`);
+  }
+  const py = resolveVjepaPython(opts.pythonBin);
+  if (!py) {
+    throw new Error(
+      'V-JEPA 2.1 (80M) tools require Python with torch + transformers + pillow. Create .venv-jepa: uv venv --python 3.11 .venv-jepa && uv pip install --python .venv-jepa/bin/python torch torchvision transformers timm einops numpy pillow safetensors huggingface_hub'
+    );
+  }
+  if (!fs.existsSync(VJEPA21_SHORTS_PATH)) {
+    throw new Error(`V-JEPA 2.1 shorts worker missing: ${VJEPA21_SHORTS_PATH}`);
+  }
+  const args = [
+    VJEPA21_SHORTS_PATH,
+    '--mode', mode,
+    '--video', absVideo,
+    '--fps', String(opts.sampleFps ?? 2.0),
+    '--device', String(opts.device ?? 'auto'),
+  ];
+  if (opts.model) args.push('--model', String(opts.model));
+  if (opts.clipSec) args.push('--clip-sec', String(opts.clipSec));
+  if (opts.topK) args.push('--top-k', String(opts.topK));
+  if (opts.outMp4) args.push('--out-mp4', path.resolve(opts.outMp4));
+  if (opts.outStoryboard) args.push('--out-storyboard', path.resolve(opts.outStoryboard));
+  if (opts.localOnly) args.push('--local-only');
+
+  return await new Promise((resolve, reject) => {
+    const proc = spawn(py, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    proc.stdout.on('data', (c) => { stdout += c.toString('utf8'); });
+    proc.stderr.on('data', (c) => { stderr += c.toString('utf8'); });
+    proc.on('error', reject);
+    proc.on('close', (code) => {
+      if (code !== 0) {
+        return reject(new Error(`vjepa21_shorts_engine exited ${code}: ${stderr.trim() || stdout.trim()}`));
+      }
+      try {
+        resolve(JSON.parse(stdout));
+      } catch (err) {
+        reject(new Error(`Failed to parse vjepa21_shorts_engine JSON: ${err.message}\nRaw: ${stdout.slice(0, 400)}`));
+      }
+    });
+  });
+}
+
+/**
+ * Zero-training Interaction-Aware 16:9 -> 9:16 Auto-Reframing powered by
+ * Meta V-JEPA 2.1 ViT-B 80M (384px, 24x24 dense patches, ~212 MB MPS VRAM).
+ */
+export async function reframeVideo916Vjepa21(opts = {}) {
+  return await runVjepa21ShortsWorker('reframe', opts);
+}
+
+/**
+ * Multimodal Audiovisual Shorts Highlight Scorer fusing V-JEPA 2.1 dense
+ * visual tracks (Hook, Pacing, Dead-Air, 9:16 Clarity) with FFmpeg 16kHz PCM audio RMS.
+ */
+export async function scoreShortsHighlightsJepa(opts = {}) {
+  return await runVjepa21ShortsWorker('highlights', opts);
+}
+
+/**
+ * Stream a real local video file through either:
+ * - engine="fast-patch" (default zero-dependency CPU 12x20 Patch-EMA UI/screencast gate, ~0.2ms/frame)
+ * - engine="vjepa2" (real Meta V-JEPA 2 ViT-L 326M 3D-RoPE overlapping window encoder)
+ * - engine="vjepa2-predictor" (real Meta V-JEPA 2 + masked latent predictor surprise for smooth dissolves)
+ * - engine="auto" (uses real V-JEPA 2 when .venv-jepa / torch+transformers is available, else falls back cleanly to fast-patch)
  */
 export async function extractVideoKeyframesJepa(opts = {}) {
   const { videoPath } = opts;
@@ -430,6 +578,14 @@ export async function extractVideoKeyframesJepa(opts = {}) {
   const absVideo = path.resolve(videoPath);
   if (!fs.existsSync(absVideo)) {
     throw new Error(`Video file not found: ${absVideo}`);
+  }
+
+  const requestedEngine = opts.engine || 'fast-patch';
+  if (requestedEngine === 'vjepa2' || requestedEngine === 'vjepa2-predictor') {
+    return await runRealVjepa2Worker({ ...opts, videoPath: absVideo, engine: requestedEngine });
+  }
+  if (requestedEngine === 'auto' && resolveVjepaPython(opts.pythonBin)) {
+    return await runRealVjepa2Worker({ ...opts, videoPath: absVideo, engine: 'vjepa2' });
   }
 
   const ffmpegBin = opts.ffmpegBin || 'ffmpeg';
@@ -509,6 +665,7 @@ export async function extractVideoKeyframesJepa(opts = {}) {
   const reductionPct = totalFrames > 0 ? round2((1 - router.keyframes.length / totalFrames) * 100) : 0;
 
   return {
+    engine: 'fast-patch',
     videoPath: absVideo,
     durationSec,
     sampleFps,
@@ -519,6 +676,57 @@ export async function extractVideoKeyframesJepa(opts = {}) {
     naiveDiffTriggers: router.naiveDiffTriggers,
     savedImagesCount: savedImages.length,
     keyframes: router.keyframes,
+  };
+}
+
+/**
+ * Analyze visual pacing and detect "Visual Dead-Air" segments (long static spans
+ * where Shorts/YouTube viewers drop off and editors should insert B-roll or jump cuts).
+ */
+export async function analyzeVisualPacing(opts = {}) {
+  const deadAirMinSec = Math.max(2, Number(opts.deadAirMinSec ?? 6.0));
+  const res = await extractVideoKeyframesJepa({ ...opts, deadAirMinSec });
+  if (Array.isArray(res.visualDeadAir)) {
+    return {
+      engine: res.engine,
+      videoPath: res.videoPath,
+      durationSec: res.durationSec,
+      keyframesSelected: res.keyframesSelected,
+      pacingSummary: res.pacingSummary,
+      visualDeadAir: res.visualDeadAir,
+      keyframes: res.keyframes,
+    };
+  }
+  // Derive visual dead-air spans from gaps between fast-patch keyframes
+  const kfs = res.keyframes || [];
+  const deadAir = [];
+  for (let i = 0; i < kfs.length; i++) {
+    const startSec = kfs[i].timestampSec;
+    const endSec = i + 1 < kfs.length ? kfs[i + 1].timestampSec : res.durationSec;
+    const dur = round2(endSec - startSec);
+    if (dur >= deadAirMinSec) {
+      deadAir.push({
+        startSec: round2(startSec),
+        endSec: round2(endSec),
+        durationSec: dur,
+        startTimecode: formatTimecode(startSec),
+        endTimecode: formatTimecode(endSec),
+        recommendation: 'Insert B-roll, punch-in zoom, or cut-away to prevent retention drop',
+      });
+    }
+  }
+  return {
+    engine: res.engine,
+    videoPath: res.videoPath,
+    durationSec: res.durationSec,
+    keyframesSelected: res.keyframesSelected,
+    pacingSummary: {
+      deadAirCount: deadAir.length,
+      totalDeadAirSec: round2(deadAir.reduce((a, b) => a + b.durationSec, 0)),
+      avgSecondsBetweenCuts: kfs.length > 0 ? round2(res.durationSec / kfs.length) : res.durationSec,
+    },
+    visualDeadAir: deadAir,
+    keyframes: kfs,
   };
 }
 

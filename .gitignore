@@ -3,3 +3,10 @@ node_modules/
 *.mcpb
 tmp/
 out/
+.venv-jepa/
+__pycache__/
+*.pyc
+benchmarks/cache/
+*.mp4
+*.mov
+*.mkv

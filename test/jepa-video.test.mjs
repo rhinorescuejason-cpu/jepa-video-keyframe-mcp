@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import {
+  analyzeVisualPacing,
   benchmarkJepaSyntheticVideo,
   estimateVlmVideoBudget,
   exportKeyframesToEdl,
@@ -16,7 +17,7 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = path.join(ROOT, 'bin', 'jepa-video-keyframe-mcp.mjs');
 
-test('JEPA synthetic 60s video achieves 100% transition recall and 0% nuisance false positives', () => {
+test('JEPA-inspired fast-patch synthetic 60s video achieves 100% transition recall and 0% nuisance false positives', () => {
   const res = benchmarkJepaSyntheticVideo({ durationSec: 60, sampleFps: 1, sensitivity: 'balanced' });
   assert.equal(res.totalFramesAnalyzed, 60);
   assert.ok(res.transitionRecall.startsWith('5/5'), `Expected 5/5 recall, got ${res.transitionRecall}`);
@@ -25,12 +26,15 @@ test('JEPA synthetic 60s video achieves 100% transition recall and 0% nuisance f
   assert.ok(res.avgRouterMsPerFrame < 15, `Expected <15ms/frame, got ${res.avgRouterMsPerFrame}`);
 });
 
-test('VLM video budget calculator reports >90% savings on 30-minute tutorial', () => {
+test('VLM video budget calculator reports >90% savings on 30-minute tutorial (incl. GPT-6.3 Astra)', () => {
   const res = estimateVlmVideoBudget({ durationSec: 1800, contentType: 'tutorial', model: 'gemini-3.5-flash', sampleFps: 1 });
   assert.equal(res.uniformSampling.frames, 1800);
   assert.ok(res.jepaKeyframeRouting.estimatedKeyframes < 100);
   assert.ok(res.savings.tokenReductionPct > 90);
   assert.ok(res.savings.usdSaved > 0);
+  const astra = estimateVlmVideoBudget({ durationSec: 1800, contentType: 'tutorial', model: 'gpt-6.3-astra', sampleFps: 1 });
+  assert.equal(astra.model, 'gpt-6.3-astra');
+  assert.ok(astra.savings.usdSaved > 0);
 });
 
 test('exportKeyframesToEdl generates valid CMX 3600 EDL and YouTube Chapters', () => {
@@ -50,7 +54,7 @@ test('exportKeyframesToEdl generates valid CMX 3600 EDL and YouTube Chapters', (
   assert.match(res.youtubeChapters, /0:45 popup_or_overlay/);
 });
 
-test('MCP stdio protocol initialize, tools/list, and tools/call succeed cleanly', async () => {
+test('MCP stdio protocol initialize, tools/list (7 tools), and tools/call succeed cleanly', async () => {
   const proc = spawn(process.execPath, [BIN, '--mcp'], { stdio: ['pipe', 'pipe', 'pipe'] });
   const responses = [];
   let buf = '';
@@ -74,12 +78,16 @@ test('MCP stdio protocol initialize, tools/list, and tools/call succeed cleanly'
   await new Promise((resolve) => proc.on('close', resolve));
   assert.equal(responses.length, 3);
   assert.equal(responses[0].result.serverInfo.name, 'jepa-video-keyframe-mcp');
-  assert.equal(responses[1].result.tools.length, 4);
+  assert.equal(responses[0].result.serverInfo.version, '0.2.0');
+  assert.equal(responses[1].result.tools.length, 7);
+  const toolNames = responses[1].result.tools.map((t) => t.name);
+  assert.ok(toolNames.includes('reframe_video_916_vjepa21'));
+  assert.ok(toolNames.includes('score_shorts_highlights_jepa'));
   const parsed = JSON.parse(responses[2].result.content[0].text);
   assert.ok(parsed.transitionRecall.startsWith('5/5'));
 });
 
-test('Real FFmpeg video extraction detects scene cuts when ffmpeg is available', async (t) => {
+test('Real FFmpeg video extraction and visual pacing analyzer work cleanly in fast-patch mode', async (t) => {
   const check = spawnSync('ffmpeg', ['-version'], { encoding: 'utf8' });
   if (check.error || check.status !== 0) {
     t.skip('ffmpeg not installed in test environment');
@@ -87,19 +95,23 @@ test('Real FFmpeg video extraction detects scene cuts when ffmpeg is available',
   }
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jepa-vid-'));
   const vid = path.join(tmpDir, 'test_scenes.mp4');
-  // Generate 9s video with 3 distinct colored scenes (3s blue, 3s yellow, 3s red)
+  // Generate 12s video with 2 distinct static scenes (7s blue -> triggers dead-air, 5s yellow)
   const gen = spawnSync('ffmpeg', [
     '-v', 'error', '-y',
-    '-f', 'lavfi', '-i', 'color=c=0x1e3a8a:s=320x180:d=3',
-    '-f', 'lavfi', '-i', 'color=c=0xf59e0b:s=320x180:d=3',
-    '-f', 'lavfi', '-i', 'color=c=0xdc2626:s=320x180:d=3',
-    '-filter_complex', '[0:v][1:v][2:v]concat=n=3:v=1:a=0',
+    '-f', 'lavfi', '-i', 'color=c=0x1e3a8a:s=320x180:d=7',
+    '-f', 'lavfi', '-i', 'color=c=0xf59e0b:s=320x180:d=5',
+    '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0',
     '-r', '10', '-pix_fmt', 'yuv420p', vid,
   ]);
   assert.equal(gen.status, 0);
 
-  const res = await extractVideoKeyframesJepa({ videoPath: vid, sampleFps: 1, sensitivity: 'balanced', minGapSec: 1.5 });
-  assert.equal(res.totalFramesScanned, 9);
-  assert.equal(res.keyframesSelected, 3, `Expected 3 keyframes (0s, 3s, 6s), got ${JSON.stringify(res.keyframes)}`);
+  const res = await extractVideoKeyframesJepa({ videoPath: vid, engine: 'fast-patch', sampleFps: 1, sensitivity: 'balanced', minGapSec: 1.5 });
+  assert.equal(res.engine, 'fast-patch');
+  assert.equal(res.totalFramesScanned, 12);
+  assert.equal(res.keyframesSelected, 2, `Expected 2 keyframes (0s, 7s), got ${JSON.stringify(res.keyframes)}`);
+
+  const pacing = await analyzeVisualPacing({ videoPath: vid, engine: 'fast-patch', sampleFps: 1, deadAirMinSec: 6 });
+  assert.equal(pacing.visualDeadAir.length, 1);
+  assert.ok(pacing.visualDeadAir[0].durationSec >= 6);
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
