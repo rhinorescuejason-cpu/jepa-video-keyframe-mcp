@@ -74,7 +74,7 @@ To avoid benchmark tunnel vision, we tested `v0.3.0` (V-JEPA 2.1 80M + FFmpeg au
 
 ### Honest Takeaway: When to Use This Repo vs a Dedicated SaaS
 - **Use `jepa-video-keyframe-mcp`** as a **local Agent preprocessing & QC harness**: cutting VLM image tokens by 80–95% on long visual/screencast/action videos, detecting smooth dissolves & visual dead-air, tracking off-center physical action where face-trackers fail, and exporting `.edl` / `.srt` / `.ass` into your own editing or LLM pipeline.
-- **Do not expect it to beat Klap / Submagic / OpusClip for 1-click talking-head Shorts.** On speech-driven keynotes and podcasts, cloud LLM punchline selection + 1080p kinetic captions + finished layout polish matter far more than raw frame speed. If you just want publish-ready vertical clips fast, a dedicated tool like [Klap](https://klap.app/?via=jason-rhinorescue) (affiliate link; code `SHORTSCUT30` for 30% off first payment) is the more practical choice—just normalize audio to `-14 LUFS` before posting.
+- **Do not expect it to beat Klap / Submagic / OpusClip for 1-click talking-head Shorts.** On speech-driven keynotes and podcasts, cloud LLM punchline selection + 1080p kinetic captions + finished layout polish matter far more than raw frame speed. If you just want publish-ready vertical clips fast, a dedicated tool like [Klap](https://klap.app/pricing?via=jason-rhinorescue) (affiliate link; code `SHORTSCUT30` for 30% off your first month on a monthly plan) is the more practical choice—just normalize audio to `-14 LUFS` before posting.
 
 ---
 
