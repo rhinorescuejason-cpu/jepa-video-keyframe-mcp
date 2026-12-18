@@ -1,14 +1,14 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.rhinorescuejason-cpu/jepa-video-keyframe-mcp",
-  "title": "JEPA Video Keyframe Router MCP (-80% to -95% VLM Tokens)",
-  "description": "Three-track MIT Short-Form Video MCP: 0-dep 0.2ms Patch-EMA + Meta V-JEPA 2 (326M) + Meta V-JEPA 2.1 (80M, 212MB) Interaction-Aware 9:16 Auto-Reframe + FFmpeg Audio RMS + Local Whisper sentence-snapped highlights & Safe-Zone .srt/.ass captions.",
+  "title": "JEPA Video Keyframe MCP (V-JEPA 2/2.1, Whisper & EDL)",
+  "description": "Local MIT video MCP: V-JEPA 2/2.1 keyframes, 9:16 reframe, dead-air QC, Whisper & EDL export.",
   "version": "0.3.0",
   "repository": {
     "url": "https://github.com/rhinorescuejason-cpu/jepa-video-keyframe-mcp",
     "source": "github"
   },
-  "websiteUrl": "https://shortscutai.com/compare/freefall-jepa-vs-gemini-kimi-qwen-vl-macos-benchmarks",
+  "websiteUrl": "https://shortscutai.com/compare/klap-pro-vs-local-vjepa-2-1-whisper-benchmark",
   "packages": [
     {
       "registryType": "mcpb",
