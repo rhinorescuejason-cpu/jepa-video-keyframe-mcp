@@ -1,5 +1,7 @@
 # jepa-video-keyframe-mcp
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-rhinorescuejason-cpu-jepa-video-keyframe-mcp-5e1b4b88/badge.svg)](https://www.tensorblock.co/mcp/servers/github-rhinorescuejason-cpu-jepa-video-keyframe-mcp-5e1b4b88)
+
 > **Two-Tier MIT Video Keyframe, Visual Dead-Air Pacing & VLM Token-Budget MCP Server + CLI — combines a zero-dependency 0.2ms CPU Patch-EMA screencast gate (`fast-patch`) with real Meta V-JEPA 2 (`facebook/vjepa2-vitl-fpc64-256`, 326M 3D-RoPE overlapping windows + masked predictor surprise) to cut VLM video tokens by 80–95% and export CMX 3600 `.edl` & YouTube Chapters.**
 
 [![CI](https://github.com/rhinorescuejason-cpu/jepa-video-keyframe-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/rhinorescuejason-cpu/jepa-video-keyframe-mcp/actions/workflows/ci.yml)
