@@ -2,7 +2,7 @@
   "manifest_version": "0.2",
   "name": "jepa-video-keyframe-mcp",
   "display_name": "JEPA Video Keyframe Router MCP",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Two-tier MIT MCP server: zero-dependency 0.2ms CPU Patch-EMA gate + real Meta V-JEPA 2 (326M) & V-JEPA 2.1 (80M, 212MB) video keyframe extractor, visual dead-air analyzer, Interaction-Aware 9:16 Auto-Reframer, audiovisual Shorts highlight scorer, and CMX 3600 EDL/YouTube chapter exporter.",
   "author": {
     "name": "ShortsCutAI",
@@ -25,7 +25,7 @@
     { "name": "extract_video_keyframes_jepa", "description": "Extract semantic keyframes via zero-dep fast-patch or real Meta V-JEPA 2 (326M 3D-RoPE)" },
     { "name": "analyze_visual_pacing", "description": "Detect Visual Dead-Air spans (>=6s static motion) and B-roll cut recommendations" },
     { "name": "reframe_video_916_vjepa21", "description": "Zero-training Interaction-Aware 16:9 -> 9:16 Auto-Reframer powered by Meta V-JEPA 2.1 (80M, 212MB)" },
-    { "name": "score_shorts_highlights_jepa", "description": "Multimodal Audiovisual Shorts Highlight Scorer fusing V-JEPA 2.1 visual tracks + FFmpeg PCM audio RMS" },
+    { "name": "score_shorts_highlights_jepa", "description": "Multimodal Shorts Highlight Scorer fusing V-JEPA 2.1 + Audio RMS + Whisper + optional Ollama/OpenAI-compatible LLM punchline reranker & -14 LUFS export" },
     { "name": "benchmark_jepa_synthetic_video", "description": "Run a zero-dependency deterministic synthetic screencast benchmark" },
     { "name": "estimate_vlm_video_budget", "description": "Estimate VLM image tokens & USD savings across Gemini 3.5 Flash, GPT-6.3 Astra, Kimi K2.7, GPT-4o & Claude" },
     { "name": "export_keyframes_to_edl", "description": "Export keyframes to CMX 3600 .edl markers and YouTube Chapters" }

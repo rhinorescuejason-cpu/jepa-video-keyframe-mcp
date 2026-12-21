@@ -527,6 +527,16 @@ async function runVjepa21ShortsWorker(mode, opts = {}) {
   if (opts.whisperModel) args.push('--whisper-model', String(opts.whisperModel));
   if (opts.language) args.push('--language', String(opts.language));
   if (opts.burnCaptions) args.push('--burn-captions');
+  if (opts.normalizeAudio === false) args.push('--no-normalize-audio');
+  if (opts.targetLufs !== undefined && opts.targetLufs !== null) args.push('--lufs', String(opts.targetLufs));
+  if (opts.hd) args.push('--hd');
+  if (opts.outWidth) args.push('--out-width', String(opts.outWidth));
+  if (opts.outHeight) args.push('--out-height', String(opts.outHeight));
+  if (opts.llmBaseUrl) args.push('--llm-base-url', String(opts.llmBaseUrl));
+  if (opts.llmModel) args.push('--llm-model', String(opts.llmModel));
+  if (opts.llmApiKeyEnv) args.push('--llm-api-key-env', String(opts.llmApiKeyEnv));
+  if (opts.llmWeight !== undefined && opts.llmWeight !== null) args.push('--llm-weight', String(opts.llmWeight));
+  if (opts.llmTimeoutSec !== undefined && opts.llmTimeoutSec !== null) args.push('--llm-timeout', String(opts.llmTimeoutSec));
   if (opts.outMp4) args.push('--out-mp4', path.resolve(opts.outMp4));
   if (opts.outStoryboard) args.push('--out-storyboard', path.resolve(opts.outStoryboard));
   if (opts.localOnly) args.push('--local-only');
@@ -565,6 +575,178 @@ export async function reframeVideo916Vjepa21(opts = {}) {
  */
 export async function scoreShortsHighlightsJepa(opts = {}) {
   return await runVjepa21ShortsWorker('highlights', opts);
+}
+
+/**
+ * Pure-Node (zero npm deps) EBU R128 loudness meter via local FFmpeg.
+ */
+export function measureAudioLoudness(videoPath) {
+  if (!videoPath || typeof videoPath !== 'string') {
+    throw new Error('videoPath is required');
+  }
+  const absVideo = path.resolve(videoPath);
+  if (!fs.existsSync(absVideo)) {
+    throw new Error(`Video file not found: ${absVideo}`);
+  }
+  const proc = spawnSync(
+    'ffmpeg',
+    ['-hide_banner', '-i', absVideo, '-af', 'ebur128=peak=true', '-f', 'null', '-'],
+    { encoding: 'utf8' }
+  );
+  if (proc.error) {
+    throw new Error(`ffmpeg failed: ${proc.error.message}`);
+  }
+  const stderr = proc.stderr || '';
+  const iMatches = [...stderr.matchAll(/^\s*I:\s*(-?[0-9]+(?:\.[0-9]+)?)\s*LUFS/gm)];
+  const tpMatches = [...stderr.matchAll(/^\s*Peak:\s*(-?[0-9]+(?:\.[0-9]+)?)\s*dBFS/gm)];
+  return {
+    videoPath: absVideo,
+    integratedLufs: iMatches.length ? Number(iMatches[iMatches.length - 1][1]) : null,
+    truePeakDbfs: tpMatches.length ? Number(tpMatches[tpMatches.length - 1][1]) : null,
+  };
+}
+
+/**
+ * Pure-Node (zero npm deps) optional OpenAI-compatible / Ollama LLM highlight reranker.
+ * Fails gracefully back to original heuristic ordering if the endpoint errors or returns invalid JSON.
+ */
+export async function rerankHighlightsWithLlm(highlights, opts = {}) {
+  if (!Array.isArray(highlights) || highlights.length === 0) {
+    return { highlights: [], llmRerank: { enabled: true, applied: false, reason: 'No candidates provided' } };
+  }
+  const baseUrl = String(opts.llmBaseUrl || opts.baseUrl || '').trim().replace(/\/+$/, '');
+  const model = String(opts.llmModel || opts.model || '').trim();
+  const weight = Math.max(0, Math.min(1, Number(opts.llmWeight ?? opts.weight ?? 0.65)));
+  const timeoutMs = Math.max(1000, Number(opts.llmTimeoutSec ?? opts.timeoutSec ?? 30) * 1000);
+  const apiKeyEnv = String(opts.llmApiKeyEnv || 'LLM_API_KEY').trim();
+  const apiKey = String(opts.apiKey ?? (apiKeyEnv ? process.env[apiKeyEnv] || '' : '')).trim();
+
+  if (!baseUrl || !model) {
+    return {
+      highlights,
+      llmRerank: { enabled: false, applied: false, reason: 'llmBaseUrl and llmModel are required' },
+    };
+  }
+
+  const endpoint = baseUrl.endsWith('/chat/completions') ? baseUrl : `${baseUrl}/chat/completions`;
+  const compact = highlights.map((c, index) => ({
+    index,
+    timeRange: c.timeRange || '',
+    durationSec: c.durationSec ?? null,
+    heuristicScore: Number(c.totalScore ?? 0),
+    opening3sHookText: c.opening3sHookText || '',
+    transcript: String(c.transcript || '').slice(0, 900),
+  }));
+
+  const headers = {
+    'content-type': 'application/json',
+    'user-agent': 'jepa-video-keyframe-mcp/0.4.0',
+  };
+  if (apiKey) headers.authorization = `Bearer ${apiKey}`;
+
+  const started = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      signal: controller.signal,
+      body: JSON.stringify({
+        model,
+        temperature: 0.2,
+        messages: [
+          {
+            role: 'system',
+            content:
+              'You are an expert short-form video editor evaluating candidate clips for Shorts/TikTok/Reels. ' +
+              'Score each clip 0-100 on standalone punchline, narrative payoff, and 3-second verbal hook. ' +
+              'Return STRICT JSON ONLY: {"rankings":[{"index":0,"score":0-100,"hookTitle":"<=55 chars","reason":"1 sentence"}]}.',
+          },
+          { role: 'user', content: JSON.stringify({ candidates: compact }) },
+        ],
+      }),
+    });
+    if (!resp.ok) {
+      throw new Error(`HTTP ${resp.status}`);
+    }
+    const body = await resp.json();
+    let raw = String(body?.choices?.[0]?.message?.content || '').trim();
+    const fence = raw.match(/```(?:json)?\s*(\{[\s\S]*?\})\s*```/i);
+    if (fence) raw = fence[1].trim();
+    else {
+      const s = raw.indexOf('{');
+      const e = raw.lastIndexOf('}');
+      if (s !== -1 && e > s) raw = raw.slice(s, e + 1);
+    }
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed?.rankings) || parsed.rankings.length === 0) {
+      throw new Error('Missing rankings array');
+    }
+    const byIdx = new Map();
+    for (const row of parsed.rankings) {
+      const idx = Number(row?.index);
+      const sc = Number(row?.score);
+      if (Number.isInteger(idx) && idx >= 0 && idx < highlights.length && Number.isFinite(sc)) {
+        byIdx.set(idx, {
+          score: round2(Math.max(0, Math.min(100, sc))),
+          hookTitle: String(row?.hookTitle || '').trim().slice(0, 80),
+          reason: String(row?.reason || '').trim().slice(0, 240),
+        });
+      }
+    }
+    if (byIdx.size === 0) throw new Error('No valid indices in rankings');
+
+    const reranked = highlights.map((cand, idx) => {
+      const origScore = Number(cand.totalScore ?? 0);
+      const item = {
+        ...cand,
+        originalHeuristicRank: cand.rank ?? idx + 1,
+        heuristicScore: origScore,
+      };
+      if (byIdx.has(idx)) {
+        const info = byIdx.get(idx);
+        item.llmScore = info.score;
+        item.totalScore = Math.round(((1 - weight) * origScore + weight * info.score) * 10) / 10;
+        item.scoringMode = `${cand.scoringMode || 'heuristic'} + LLM Rerank (${model})`;
+        if (info.hookTitle) item.suggestedHookTitle = info.hookTitle;
+        if (info.reason) item.llmReason = info.reason;
+      }
+      return item;
+    });
+    reranked.sort((a, b) => b.totalScore - a.totalScore);
+    reranked.forEach((item, i) => {
+      item.rank = i + 1;
+    });
+    return {
+      highlights: reranked,
+      llmRerank: {
+        enabled: true,
+        applied: true,
+        model,
+        baseUrl,
+        weight,
+        candidatesEvaluated: highlights.length,
+        scoredCount: byIdx.size,
+        elapsedSec: round2((Date.now() - started) / 1000),
+      },
+    };
+  } catch (err) {
+    return {
+      highlights,
+      llmRerank: {
+        enabled: true,
+        applied: false,
+        model,
+        baseUrl,
+        weight,
+        elapsedSec: round2((Date.now() - started) / 1000),
+        error: String(err?.message || err).slice(0, 220),
+      },
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**

@@ -11,7 +11,7 @@ import {
 
 export const SERVER_INFO = {
   name: 'jepa-video-keyframe-mcp',
-  version: '0.3.0',
+  version: '0.4.0',
 };
 
 export const TOOLS = [
@@ -120,8 +120,13 @@ export const TOOLS = [
         videoPath: { type: 'string', description: 'Path to local 16:9 video file.' },
         sampleFps: { type: 'number', description: 'Sampling rate in fps (default: 2.0).' },
         device: { type: 'string', enum: ['auto', 'mps', 'cuda', 'cpu'], description: 'Accelerator (default: auto).' },
-        outMp4: { type: 'string', description: 'Optional output path to export reframed 9:16 .mp4.' },
+        outMp4: { type: 'string', description: 'Optional output path to export reframed 9:16 .mp4 (defaults to -14 LUFS audio normalization + faststart).' },
         outStoryboard: { type: 'string', description: 'Optional output path for 6-frame dense heatmap storyboard .png.' },
+        normalizeAudio: { type: 'boolean', description: 'Apply FFmpeg loudnorm (-14 LUFS default) to exported outMp4 (default: true).' },
+        targetLufs: { type: 'number', description: 'Target integrated loudness in LUFS when normalizeAudio is true (default: -14.0).' },
+        hd: { type: 'boolean', description: 'Export publish-ready 1080x1920 (Lanczos, CRF 20) instead of fast 540x960 preview (default: false).' },
+        outWidth: { type: 'number', description: 'Custom export width when hd is false (default: 540).' },
+        outHeight: { type: 'number', description: 'Custom export height when hd is false (default: 960).' },
         localOnly: { type: 'boolean', description: 'Require locally cached V-JEPA 2.1 weights without network access.' },
       },
       required: ['videoPath'],
@@ -130,7 +135,7 @@ export const TOOLS = [
   {
     name: 'score_shorts_highlights_jepa',
     description:
-      'Three-Track Shorts Highlight Scorer fusing V-JEPA 2.1 (80M) dense visual tracks + FFmpeg 16kHz PCM audio RMS + optional local Whisper transcription (sentence-boundary snapping, spoken hook/WPM scoring, dead-intro detection, and 9:16 Safe-Zone .srt/.ass captions). Returns Top-K ranked 0-100 clips and optionally exports Top #1 directly as a 9:16 .mp4.',
+      'Multimodal Shorts Highlight Scorer fusing V-JEPA 2.1 (80M) dense visual tracks + FFmpeg 16kHz PCM audio RMS + optional local Whisper transcription + optional OpenAI-compatible/Ollama LLM punchline reranker. Returns Top-K ranked 0-100 clips and optionally exports Top #1 as a -14 LUFS normalized 9:16 .mp4 (540x960 fast or 1080x1920 HD).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -142,7 +147,14 @@ export const TOOLS = [
         whisper: { type: 'boolean', description: 'Enable Track 3 local Whisper transcription, sentence-boundary snapping & Safe-Zone .srt/.ass captions.' },
         whisperModel: { type: 'string', enum: ['auto', 'tiny', 'base', 'small', 'medium'], description: 'Local Whisper model size (default: auto — reuses ~/.cache/whisper/*.pt).' },
         language: { type: 'string', description: 'Optional Whisper language code (e.g. en, zh).' },
+        llmBaseUrl: { type: 'string', description: 'Optional OpenAI-compatible API base URL (e.g. http://127.0.0.1:11434/v1 for local Ollama or https://api.openai.com/v1) to rerank transcript candidates by punchline & narrative hook.' },
+        llmModel: { type: 'string', description: 'Model name for optional LLM reranking (e.g. qwen2.5:7b, gpt-4o-mini).' },
+        llmApiKeyEnv: { type: 'string', description: 'Environment variable name containing optional Bearer API key (default: LLM_API_KEY; never pass raw secrets in tool arguments).' },
+        llmWeight: { type: 'number', description: 'Blend weight [0..1] for LLM punchline score vs heuristic score (default: 0.65).' },
         burnCaptions: { type: 'boolean', description: 'Burn 9:16 Safe-Zone .ass captions directly into exported outMp4 when ffmpeg has libass.' },
+        normalizeAudio: { type: 'boolean', description: 'Apply FFmpeg loudnorm (-14 LUFS default) to exported outMp4 (default: true).' },
+        targetLufs: { type: 'number', description: 'Target integrated loudness in LUFS when normalizeAudio is true (default: -14.0).' },
+        hd: { type: 'boolean', description: 'Export publish-ready 1080x1920 (Lanczos, CRF 20) instead of fast 540x960 preview (default: false).' },
         outMp4: { type: 'string', description: 'Optional output path to export Top #1 highlight as a reframed 9:16 .mp4 (+ companion .srt/.ass when whisper=true).' },
         localOnly: { type: 'boolean', description: 'Require locally cached V-JEPA 2.1 weights.' },
       },

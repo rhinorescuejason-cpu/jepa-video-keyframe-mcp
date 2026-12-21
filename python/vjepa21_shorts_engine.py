@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Unified Three-Track Short-Form Video Engine for jepa-video-keyframe-mcp v0.3.0:
+Unified Three-Track Short-Form Video Engine for jepa-video-keyframe-mcp v0.4.0:
   - Track 1 (Visual Cortex): Meta V-JEPA 2.1 ViT-B 80M (384px, 24x24 dense patches, ~212 MB MPS)
       -> Interaction-Aware 9:16 Auto-Reframe, Cut Snap, Visual Dead-Air, Action Energy
   - Track 2 (Audio Energy):  FFmpeg 16kHz mono PCM RMS excitement & silence detection
@@ -8,10 +8,14 @@ Unified Three-Track Short-Form Video Engine for jepa-video-keyframe-mcp v0.3.0:
       -> Word/segment timestamps, Sentence-Boundary Snapping (never cut mid-sentence!),
          Spoken Hook & WPM Information Density scoring, 9:16 Safe-Zone .srt/.ass captions,
          and optional FFmpeg libass burn-in onto exported vertical Shorts.
+  - Track 4 (Optional LLM Rerank + -14 LUFS Mastering):
+      -> Optional OpenAI-compatible / Ollama / LM Studio punchline & narrative reranker (stdlib HTTP)
+      -> Default -14 LUFS EBU R128 loudness normalization, +faststart, optional 1080x1920 HD preset,
+         and verified output loudness metering.
 
 Modes:
   - `reframe`:    Zero-training Interaction-Aware 16:9 -> 9:16 Auto-Reframer
-  - `highlights`: 2-Track (Visual+Audio) or 3-Track (Visual+Audio+Whisper) Shorts Highlight Scorer
+  - `highlights`: 2-Track (Visual+Audio), 3-Track (+Whisper), or 4-Track (+Optional LLM Rerank) Scorer
 """
 
 from __future__ import annotations
@@ -19,11 +23,14 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import re
 import shutil
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -740,6 +747,177 @@ def score_multimodal_highlights(
     return selected
 
 
+def _extract_json_object(raw: str) -> dict[str, Any]:
+    text = raw.strip()
+    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.S | re.I)
+    if fence:
+        text = fence.group(1).strip()
+    else:
+        start = text.find("{")
+        end = text.rfind("}")
+        if start != -1 and end > start:
+            text = text[start : end + 1]
+    parsed = json.loads(text)
+    if not isinstance(parsed, dict):
+        raise ValueError("LLM response JSON must be an object")
+    return parsed
+
+
+def rerank_highlights_llm(
+    candidates: list[dict[str, Any]],
+    *,
+    base_url: str,
+    model: str,
+    api_key: str = "",
+    weight: float = 0.65,
+    timeout_sec: float = 30.0,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Optionally rerank highlight candidates via any OpenAI-compatible / Ollama endpoint.
+
+    Uses Python stdlib urllib.request (zero extra pip deps). Fails gracefully back to
+    heuristic ordering if unreachable or invalid JSON; never logs or returns api_key.
+    """
+    if not candidates:
+        return candidates, {"enabled": True, "applied": False, "model": model, "reason": "No candidates to rerank"}
+
+    w = max(0.0, min(1.0, float(weight)))
+    endpoint = base_url.rstrip("/")
+    if not endpoint.endswith("/chat/completions"):
+        endpoint = f"{endpoint}/chat/completions"
+
+    compact = []
+    for idx, c in enumerate(candidates):
+        compact.append({
+            "index": idx,
+            "timeRange": c["timeRange"],
+            "durationSec": c["durationSec"],
+            "heuristicScore": c["totalScore"],
+            "visualDeadAirPct": c.get("metrics", {}).get("visualDeadAirPct"),
+            "estimatedWpm": c.get("metrics", {}).get("estimatedWpm"),
+            "opening3sHookText": c.get("opening3sHookText", ""),
+            "transcript": (c.get("transcript") or "")[:900],
+        })
+
+    system_prompt = (
+        "You are an expert short-form video editor evaluating candidate clips for YouTube Shorts / TikTok / Reels. "
+        "Rank clips primarily on standalone narrative completeness, comedic punchline or contrarian insight, "
+        "and a strong opening 3-second verbal hook (penalize routine transitions or mid-topic filler). "
+        "Return STRICT JSON ONLY with schema: "
+        '{"rankings":[{"index":0,"score":0-100,"hookTitle":"<=55 char hook banner","reason":"1 concise sentence"}]}. '
+        "Include every candidate index exactly once."
+    )
+    user_prompt = json.dumps({"candidates": compact}, ensure_ascii=False)
+
+    payload = {
+        "model": model,
+        "temperature": 0.2,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+    }
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "jepa-video-keyframe-mcp/0.4.0",
+    }
+    if api_key.strip():
+        headers["Authorization"] = f"Bearer {api_key.strip()}"
+
+    req = urllib.request.Request(
+        endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
+        method="POST",
+    )
+    t0 = time.perf_counter()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+            body = json.loads(resp.read().decode("utf-8", errors="replace"))
+        content = body["choices"][0]["message"]["content"]
+        parsed = _extract_json_object(content)
+        rows = parsed.get("rankings")
+        if not isinstance(rows, list) or not rows:
+            raise ValueError("Missing non-empty 'rankings' array in LLM JSON")
+
+        by_idx: dict[int, dict[str, Any]] = {}
+        for row in rows:
+            if not isinstance(row, dict) or "index" not in row or "score" not in row:
+                continue
+            i = int(row["index"])
+            if 0 <= i < len(candidates):
+                sc = max(0.0, min(100.0, float(row["score"])))
+                by_idx[i] = {
+                    "score": round(sc, 1),
+                    "hookTitle": str(row.get("hookTitle") or "").strip()[:80],
+                    "reason": str(row.get("reason") or "").strip()[:240],
+                }
+        if not by_idx:
+            raise ValueError("No valid candidate indices in LLM rankings")
+
+        reranked: list[dict[str, Any]] = []
+        for idx, cand in enumerate(candidates):
+            item = dict(cand)
+            orig_score = float(cand["totalScore"])
+            item["originalHeuristicRank"] = cand.get("rank", idx + 1)
+            item["heuristicScore"] = orig_score
+            if idx in by_idx:
+                llm_info = by_idx[idx]
+                item["llmScore"] = llm_info["score"]
+                item["totalScore"] = round((1.0 - w) * orig_score + w * llm_info["score"], 1)
+                item["scoringMode"] = f"{cand.get('scoringMode', 'heuristic')} + LLM Rerank ({model})"
+                if llm_info["hookTitle"]:
+                    item["suggestedHookTitle"] = llm_info["hookTitle"]
+                if llm_info["reason"]:
+                    item["llmReason"] = llm_info["reason"]
+            reranked.append(item)
+
+        reranked.sort(key=lambda c: c["totalScore"], reverse=True)
+        for rank, item in enumerate(reranked, 1):
+            item["rank"] = rank
+
+        elapsed = round(time.perf_counter() - t0, 2)
+        return reranked, {
+            "enabled": True,
+            "applied": True,
+            "model": model,
+            "baseUrl": base_url.rstrip("/"),
+            "weight": w,
+            "candidatesEvaluated": len(candidates),
+            "scoredCount": len(by_idx),
+            "elapsedSec": elapsed,
+        }
+    except Exception as exc:
+        elapsed = round(time.perf_counter() - t0, 2)
+        return candidates, {
+            "enabled": True,
+            "applied": False,
+            "model": model,
+            "baseUrl": base_url.rstrip("/"),
+            "weight": w,
+            "elapsedSec": elapsed,
+            "error": f"{type(exc).__name__}: {str(exc)[:220]}",
+        }
+
+
+def measure_loudness_ebur128(video_path: str) -> dict[str, Any]:
+    """Measure integrated LUFS and true peak (dBFS) via FFmpeg ebur128 filter."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return {"integratedLufs": None, "truePeakDbfs": None}
+    proc = subprocess.run(
+        [ffmpeg, "-hide_banner", "-i", video_path, "-af", "ebur128=peak=true", "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+    )
+    stderr = proc.stderr or ""
+    i_matches = re.findall(r"^\s*I:\s*(-?[0-9]+(?:\.[0-9]+)?)\s*LUFS", stderr, re.M)
+    tp_matches = re.findall(r"^\s*Peak:\s*(-?[0-9]+(?:\.[0-9]+)?)\s*dBFS", stderr, re.M)
+    return {
+        "integratedLufs": float(i_matches[-1]) if i_matches else None,
+        "truePeakDbfs": float(tp_matches[-1]) if tp_matches else None,
+    }
+
+
 def build_viral_caption_chunks(
     whisper_data: dict[str, Any],
     clip_start: float,
@@ -835,7 +1013,12 @@ def export_reframed_mp4(
     start_sec: float | None = None,
     duration_sec: float | None = None,
     burn_ass_path: Path | None = None,
-) -> str:
+    normalize_lufs: float | None = -14.0,
+    has_audio: bool = True,
+    hd_preset: bool = False,
+) -> tuple[str, bool, dict[str, Any]]:
+    if hd_preset:
+        out_w, out_h = 1080, 1920
     crop_w = int(round(orig_h * 9.0 / 16.0))
     crop_w = max(2, crop_w - (crop_w % 2))
     crop_h = max(2, orig_h - (orig_h % 2))
@@ -852,7 +1035,8 @@ def export_reframed_mp4(
             seg = f"({x0}+({x1}-{x0})*(t-{t0:.3f})/{step_sec:.3f})"
         expr = f"if(lt(t,{t1:.3f}),{seg},{expr})"
 
-    vf = f"crop={crop_w}:{crop_h}:'{expr}':0,scale={out_w}:{out_h}"
+    scale_flags = ":flags=lanczos" if hd_preset else ""
+    vf = f"crop={crop_w}:{crop_h}:'{expr}':0,scale={out_w}:{out_h}{scale_flags}"
     burn_applied = False
     if burn_ass_path and burn_ass_path.is_file():
         chk = subprocess.run([shutil.which("ffmpeg"), "-v", "error", "-filters"], capture_output=True, text=True)
@@ -871,12 +1055,36 @@ def export_reframed_mp4(
         cmd += ["-t", f"{duration_sec:.2f}"]
     cmd += [
         "-vf", vf,
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p",
-        "-c:a", "aac", "-b:a", "128k",
-        str(out_mp4),
+        "-c:v", "libx264",
+        "-preset", "medium" if hd_preset else "veryfast",
+        "-crf", "20" if hd_preset else "22",
+        "-pix_fmt", "yuv420p",
     ]
+    normalized_applied = False
+    if has_audio:
+        if normalize_lufs is not None:
+            cmd += [
+                "-af", f"loudnorm=I={float(normalize_lufs):.1f}:TP=-1.0:LRA=11",
+                "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+            ]
+            normalized_applied = True
+        else:
+            cmd += ["-c:a", "aac", "-b:a", "128k"]
+    else:
+        cmd += ["-an"]
+    cmd += ["-movflags", "+faststart", str(out_mp4)]
     subprocess.run(cmd, check=True)
-    return str(out_mp4), burn_applied
+
+    loudness_info: dict[str, Any] = {
+        "normalized": normalized_applied,
+        "targetLufs": round(float(normalize_lufs), 1) if normalized_applied else None,
+        "exportResolution": f"{out_w}x{out_h}",
+    }
+    if has_audio:
+        measured = measure_loudness_ebur128(str(out_mp4))
+        loudness_info["outputIntegratedLufs"] = measured["integratedLufs"]
+        loudness_info["outputTruePeakDbfs"] = measured["truePeakDbfs"]
+    return str(out_mp4), burn_applied, loudness_info
 
 
 def export_storyboard_png(
@@ -948,10 +1156,22 @@ def main() -> None:
     parser.add_argument("--whisper-model", default="auto", help="Whisper model size: auto|tiny|base|small|medium")
     parser.add_argument("--language", default="", help="Optional Whisper language code (e.g. en, zh)")
     parser.add_argument("--burn-captions", action="store_true", help="Burn 9:16 Safe-Zone .ass captions directly into exported --out-mp4")
+    parser.add_argument("--lufs", type=float, default=-14.0, help="Target integrated loudness in LUFS for exported MP4 (default: -14.0)")
+    parser.add_argument("--no-normalize-audio", action="store_true", help="Disable -14 LUFS loudnorm pass on exported MP4")
+    parser.add_argument("--hd", action="store_true", help="Export publish-ready 1080x1920 (Lanczos, CRF 20, medium preset) instead of fast 540x960")
+    parser.add_argument("--out-width", type=int, default=540, help="Export width when --hd is not set (default: 540)")
+    parser.add_argument("--out-height", type=int, default=960, help="Export height when --hd is not set (default: 960)")
+    parser.add_argument("--llm-base-url", default="", help="Optional OpenAI-compatible base URL (e.g. http://127.0.0.1:11434/v1 for Ollama or https://api.openai.com/v1) for Track 4 punchline reranking")
+    parser.add_argument("--llm-model", default="", help="Model name for optional LLM highlight reranking (e.g. qwen2.5:7b, gpt-4o-mini)")
+    parser.add_argument("--llm-api-key-env", default="LLM_API_KEY", help="Environment variable name holding optional Bearer API key (never passed on CLI)")
+    parser.add_argument("--llm-weight", type=float, default=0.65, help="Blend weight [0..1] for LLM punchline score vs heuristic score (default: 0.65)")
+    parser.add_argument("--llm-timeout", type=float, default=30.0, help="HTTP timeout in seconds for LLM reranking (default: 30)")
     parser.add_argument("--out-mp4", default="")
     parser.add_argument("--out-storyboard", default="")
     parser.add_argument("--local-only", action="store_true")
     args = parser.parse_args()
+
+    target_lufs: float | None = None if args.no_normalize_audio else args.lufs
 
     vp = str(Path(args.video).resolve())
     info = probe_video_info(vp)
@@ -994,10 +1214,21 @@ def main() -> None:
             for i in range(len(analysis["smoothCx"]))
         ]
         if args.out_mp4:
-            mp4_path, _ = export_reframed_mp4(
-                vp, analysis["smoothCx"], step_sec, info["width"], info["height"], Path(args.out_mp4).resolve()
+            mp4_path, _, loud_info = export_reframed_mp4(
+                vp,
+                analysis["smoothCx"],
+                step_sec,
+                info["width"],
+                info["height"],
+                Path(args.out_mp4).resolve(),
+                out_w=args.out_width,
+                out_h=args.out_height,
+                normalize_lufs=target_lufs,
+                has_audio=info["hasAudio"],
+                hd_preset=args.hd,
             )
             result["exported916Mp4"] = mp4_path
+            result["exportAudioLoudness"] = loud_info
         if args.out_storyboard:
             result["storyboardPng"] = export_storyboard_png(
                 vp, analysis["smoothCx"], analysis["focusMaps"], args.fps, info["width"], info["height"], Path(args.out_storyboard).resolve()
@@ -1008,6 +1239,9 @@ def main() -> None:
         if args.whisper and info["hasAudio"]:
             whisper_data = run_local_whisper(vp, model_name=args.whisper_model, language=args.language or None)
 
+        use_llm = bool(args.llm_base_url.strip() and args.llm_model.strip())
+        pool_k = max(args.top_k * 4, 12) if use_llm else args.top_k
+
         highlights = score_multimodal_highlights(
             analysis,
             audio_env,
@@ -1015,8 +1249,21 @@ def main() -> None:
             step_sec=step_sec,
             duration_sec=info["durationSec"],
             clip_sec=args.clip_sec,
-            top_k=args.top_k,
+            top_k=pool_k,
         )
+        if use_llm:
+            api_key = os.environ.get(args.llm_api_key_env, "") if args.llm_api_key_env else ""
+            highlights, llm_meta = rerank_highlights_llm(
+                highlights,
+                base_url=args.llm_base_url.strip(),
+                model=args.llm_model.strip(),
+                api_key=api_key,
+                weight=args.llm_weight,
+                timeout_sec=args.llm_timeout,
+            )
+            highlights = highlights[: args.top_k]
+            result["llmRerank"] = llm_meta
+
         result["audioAnalysis"] = {
             "hasAudio": audio_env["hasAudio"],
             "speechMedianDb": audio_env.get("speechMedianDb"),
@@ -1049,18 +1296,24 @@ def main() -> None:
 
             s_idx = int(round(top1["startSec"] / step_sec))
             e_idx = max(s_idx + 1, int(round(top1["endSec"] / step_sec)))
-            mp4_path, burned = export_reframed_mp4(
+            mp4_path, burned, loud_info = export_reframed_mp4(
                 vp,
                 analysis["smoothCx"][s_idx:e_idx],
                 step_sec,
                 info["width"],
                 info["height"],
                 out_mp4_path,
+                out_w=args.out_width,
+                out_h=args.out_height,
                 start_sec=top1["startSec"],
                 duration_sec=top1["durationSec"],
                 burn_ass_path=burn_ass,
+                normalize_lufs=target_lufs,
+                has_audio=info["hasAudio"],
+                hd_preset=args.hd,
             )
             result["exportedTopHighlight916Mp4"] = mp4_path
+            result["exportAudioLoudness"] = loud_info
             if args.burn_captions and burn_ass is not None and not burned:
                 result["captionBurnNote"] = "Local ffmpeg build lacks libass; exported ready-to-import .ass and .srt alongside .mp4."
 

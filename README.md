@@ -72,6 +72,11 @@ To avoid benchmark tunnel vision, we tested `v0.3.0` (V-JEPA 2.1 80M + FFmpeg au
 | **Export polish (`#1` clip)** | **Publish-ready:** `1080×1920`, `30fps`, `3.56 Mbps` H.264, burned kinetic captions, intro hook text, no watermark | **Rough prototype:** `540×960`, `222 kbps` raw crop, no burned captions or title banner (exports separate `.srt`/`.ass`), and can crop slide text awkwardly on speaker+slide layouts |
 | **Objective QC findings** | Audio passed through un-normalized at **`-25.7 LUFS`** (`11.7 dB` below `-14 LUFS` Shorts target); 1 static 6s span (`00:16–00:22`) | Audio also passed through at `-24.8 LUFS` (needs `-14 LUFS` pass before publishing); flags dead-air spans automatically |
 
+### What Changed in `v0.4.0` (Directly Addressing Our Own `v0.3.0` Findings)
+- **Default `-14 LUFS` Loudness Normalization + Verification on Export:** `reframe` and `highlights --out-mp4` now apply single-pass FFmpeg `loudnorm=I=-14:TP=-1.0:LRA=11` (`aac 192k 48kHz`, `+faststart`) by default and report measured `ebur128` integrated LUFS & true peak in `exportAudioLoudness` (opt out with `--no-normalize-audio` or set custom `--lufs`). Verified on M4 Max `suite6_real_3track_spoken.mp4`: `-16.1 LUFS` → `-13.8 LUFS` (`-1.0 dBFS` true peak).
+- **Optional HD `1080×1920` Export Preset (`--hd`):** Upgrades exported 9:16 clips from fast `540×960` previews to Lanczos-scaled `1080×1920` (`H.264 High`, `CRF 20`, `yuv420p`, `48 kHz AAC`).
+- **Optional OpenAI-Compatible / Local Ollama LLM Highlight Reranker (`--llm-base-url`, `--llm-model`):** Evaluates a wider non-overlapping candidate pool (`max(topK*4, 12)`) on standalone punchline, narrative arc, and 3-second verbal hook via stdlib HTTP (0 extra dependencies, API key read strictly from `--llm-api-key-env` env var, graceful fallback to heuristic order on outage). Note: live rerank quality depends on the LLM model you point it to; automated CI verifies the protocol, score blending, and HTTP 500 fallback against a deterministic local mock endpoint.
+
 ### Honest Takeaway: When to Use This Repo vs a Dedicated SaaS
 - **Use `jepa-video-keyframe-mcp`** as a **local Agent preprocessing & QC harness**: cutting VLM image tokens by 80–95% on long visual/screencast/action videos, detecting smooth dissolves & visual dead-air, tracking off-center physical action where face-trackers fail, and exporting `.edl` / `.srt` / `.ass` into your own editing or LLM pipeline.
 - **Do not expect it to beat Klap / Submagic / OpusClip for 1-click talking-head Shorts.** On speech-driven keynotes and podcasts, cloud LLM punchline selection + 1080p kinetic captions + finished layout polish matter far more than raw frame speed. If you just want publish-ready vertical clips fast, a dedicated tool like [Klap](https://klap.app/pricing?via=jason-rhinorescue) (affiliate link; code `SHORTSCUT30` for 30% off your first month on a monthly plan) is the more practical choice—just normalize audio to `-14 LUFS` before posting.
@@ -82,8 +87,8 @@ To avoid benchmark tunnel vision, we tested `v0.3.0` (V-JEPA 2.1 80M + FFmpeg au
 
 1. **`extract_video_keyframes_jepa`**: Extract keyframes + VLM token savings via `engine: "fast-patch" | "vjepa2" | "vjepa2-predictor" | "auto"`.
 2. **`analyze_visual_pacing`**: Detect **"Visual Dead-Air"** stretches (`>=6s` of static visual energy) and emit exact B-roll / jump-cut timecode recommendations.
-3. **`reframe_video_916_vjepa21`**: Zero-training **Interaction-Aware 16:9 → 9:16 Auto-Reframer** powered by **Meta V-JEPA 2.1 (80M, 212 MB VRAM)** — tracks hands/objects/actions (not just faces), suppresses corner nuisance, snaps cleanly on hard cuts, and exports vertical `.mp4` + dense heatmap storyboards.
-4. **`score_shorts_highlights_jepa`**: **Three-Track Shorts Highlight Scorer** fusing **V-JEPA 2.1 (80M)** dense visual tracks + **FFmpeg 16kHz PCM audio RMS** + optional **local Whisper** (`--whisper` — sentence-boundary snapping so clips never cut mid-sentence, dead-intro `"hey guys"` penalty, spoken hook/WPM density, and 9:16 Safe-Zone `.srt` & `.ass` viral caption export alongside the Top-1 9:16 `.mp4`).
+3. **`reframe_video_916_vjepa21`**: Zero-training **Interaction-Aware 16:9 → 9:16 Auto-Reframer** powered by **Meta V-JEPA 2.1 (80M, 212 MB VRAM)** — tracks hands/objects/actions (not just faces), suppresses corner nuisance, snaps cleanly on hard cuts, and exports `-14 LUFS` normalized vertical `.mp4` (`540×960` fast or `--hd 1080×1920`) + dense heatmap storyboards.
+4. **`score_shorts_highlights_jepa`**: **Multimodal Shorts Highlight Scorer** fusing **V-JEPA 2.1 (80M)** dense visual tracks + **FFmpeg 16kHz PCM audio RMS** + optional **local Whisper** (`--whisper` — sentence-boundary snapping, dead-intro penalty, 9:16 Safe-Zone `.srt` & `.ass` captions) + optional **OpenAI-compatible / Ollama LLM punchline reranker** (`--llm-base-url`, `--llm-model`), exporting Top #1 with default `-14 LUFS` normalization and optional `--hd 1080×1920`.
 5. **`benchmark_jepa_synthetic_video`**: Instant zero-dependency synthetic screencast benchmark (blinking clock + VU meter + 5 cuts).
 6. **`estimate_vlm_video_budget`**: Token & USD savings calculator across `gemini-3.5-flash`, `gpt-6.3-astra`, `kimi-k2.7`, `gpt-4o`, and `claude-sonnet`.
 7. **`export_keyframes_to_edl`**: Export keyframes to **CMX 3600 `.edl`** (Premiere Pro, DaVinci Resolve, Final Cut Pro) and **YouTube Chapters**.
@@ -124,8 +129,10 @@ node ./bin/jepa-video-keyframe-mcp.mjs pacing --video ./podcast.mp4 --engine vje
 # Interaction-Aware 16:9 -> 9:16 Auto-Reframe using Meta V-JEPA 2.1 80M (212 MB VRAM)
 node ./bin/jepa-video-keyframe-mcp.mjs reframe --video ./demo.mp4 --out-mp4 ./demo_916.mp4 --out-storyboard ./heatmap.png
 
-# Full 3-Track Shorts Pipeline (V-JEPA 2.1 + Audio RMS + Local Whisper sentence-snapped hook + Safe-Zone .srt/.ass + 9:16 .mp4)
-node ./bin/jepa-video-keyframe-mcp.mjs highlights --video ./podcast.mp4 --clip-sec 15 --top-k 3 --whisper --out-mp4 ./top_short_916.mp4
+# Full Shorts Pipeline with Whisper + Optional Local Ollama LLM Rerank + HD 1080x1920 + -14 LUFS
+node ./bin/jepa-video-keyframe-mcp.mjs highlights --video ./podcast.mp4 --clip-sec 15 --top-k 3 --whisper \
+  --llm-base-url http://127.0.0.1:11434/v1 --llm-model qwen2.5:7b \
+  --hd --lufs -14 --out-mp4 ./top_short_916_hd.mp4
 
 # Reproduce the 4-way M4 Max real-video benchmark
 .venv-jepa/bin/python benchmarks/run_4way_benchmark.py

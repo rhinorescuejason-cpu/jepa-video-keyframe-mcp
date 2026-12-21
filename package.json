@@ -1,6 +1,6 @@
 {
   "name": "jepa-video-keyframe-mcp",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Two-tier MIT MCP server & CLI: zero-dependency 0.2ms CPU Patch-EMA screencast gate + real Meta V-JEPA 2 (326M 3D-RoPE) video keyframe extractor, visual dead-air pacing analyzer & CMX 3600 EDL/YouTube chapter exporter (-80% to -95% VLM tokens).",
   "type": "module",
   "license": "MIT",

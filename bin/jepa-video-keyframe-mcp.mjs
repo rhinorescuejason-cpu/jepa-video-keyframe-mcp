@@ -15,15 +15,15 @@ const args = process.argv.slice(2);
 if (args.length === 0 || args.includes('--mcp')) {
   startMcpStdioServer();
 } else if (args[0] === '--help' || args[0] === '-h') {
-  console.log(`jepa-video-keyframe-mcp v0.3.0 — Three-Track (V-JEPA 2/2.1 + Audio + Whisper) Shorts MCP Server
+  console.log(`jepa-video-keyframe-mcp v0.4.0 — V-JEPA 2/2.1 + Audio + Whisper + Optional LLM Rerank & -14 LUFS Shorts MCP Server
 
 Usage:
   jepa-video-keyframe-mcp --mcp
   jepa-video-keyframe-mcp benchmark [--duration 60] [--fps 1] [--sensitivity balanced]
   jepa-video-keyframe-mcp extract --video <path> [--engine fast-patch|vjepa2|vjepa2-predictor|auto] [--device auto|mps|cuda|cpu] [--fps 1] [--sensitivity balanced] [--out <dir>] [--edl] [--local-only]
   jepa-video-keyframe-mcp pacing --video <path> [--engine fast-patch|vjepa2|auto] [--dead-air-min 6] [--fps 1] [--local-only]
-  jepa-video-keyframe-mcp reframe --video <path> [--fps 2] [--out-mp4 <path>] [--out-storyboard <path>] [--device auto|mps|cuda|cpu] [--local-only]
-  jepa-video-keyframe-mcp highlights --video <path> [--clip-sec 15] [--top-k 3] [--fps 2] [--whisper] [--whisper-model auto|small|medium] [--language en] [--burn-captions] [--out-mp4 <path>] [--local-only]
+  jepa-video-keyframe-mcp reframe --video <path> [--fps 2] [--hd] [--lufs -14] [--no-normalize-audio] [--out-mp4 <path>] [--out-storyboard <path>] [--device auto|mps|cuda|cpu] [--local-only]
+  jepa-video-keyframe-mcp highlights --video <path> [--clip-sec 15] [--top-k 3] [--fps 2] [--whisper] [--whisper-model auto|small|medium] [--language en] [--llm-base-url <url> --llm-model <name> --llm-api-key-env LLM_API_KEY --llm-weight 0.65] [--hd] [--lufs -14] [--no-normalize-audio] [--burn-captions] [--out-mp4 <path>] [--local-only]
   jepa-video-keyframe-mcp budget --duration <sec> [--type tutorial] [--model gemini-3.5-flash] [--fps 1]
 `);
 } else {
@@ -77,6 +77,11 @@ Usage:
         videoPath: flags.video,
         sampleFps: flags.fps ? Number(flags.fps) : 2,
         device: flags.device || 'auto',
+        hd: Boolean(flags.hd),
+        normalizeAudio: flags['no-normalize-audio'] ? false : true,
+        targetLufs: flags.lufs !== undefined ? Number(flags.lufs) : undefined,
+        outWidth: flags['out-width'] ? Number(flags['out-width']) : undefined,
+        outHeight: flags['out-height'] ? Number(flags['out-height']) : undefined,
         outMp4: flags['out-mp4'] || undefined,
         outStoryboard: flags['out-storyboard'] || undefined,
         localOnly: Boolean(flags['local-only']),
@@ -92,6 +97,13 @@ Usage:
         whisper: Boolean(flags.whisper),
         whisperModel: flags['whisper-model'] || undefined,
         language: flags.language || undefined,
+        llmBaseUrl: flags['llm-base-url'] || undefined,
+        llmModel: flags['llm-model'] || undefined,
+        llmApiKeyEnv: flags['llm-api-key-env'] || undefined,
+        llmWeight: flags['llm-weight'] !== undefined ? Number(flags['llm-weight']) : undefined,
+        hd: Boolean(flags.hd),
+        normalizeAudio: flags['no-normalize-audio'] ? false : true,
+        targetLufs: flags.lufs !== undefined ? Number(flags.lufs) : undefined,
         burnCaptions: Boolean(flags['burn-captions']),
         outMp4: flags['out-mp4'] || undefined,
         localOnly: Boolean(flags['local-only']),
