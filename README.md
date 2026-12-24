@@ -9,6 +9,7 @@
 [![Zero npm Dependencies](https://img.shields.io/badge/npm%20dependencies-0-brightgreen.svg)](#)
 
 📖 **Related M4 Max JEPA Benchmarks:** [shortscutai.com/compare/freefall-jepa-vs-gemini-kimi-qwen-vl-macos-benchmarks](https://shortscutai.com/compare/freefall-jepa-vs-gemini-kimi-qwen-vl-macos-benchmarks)  
+🧩 **Codex Plugin & Official MCP Registry:** Ships `.codex-plugin/plugin.json`, `.mcp.json`, `assets/icon.svg`, and `SECURITY.md` alongside Official MCP Registry (`io.github.rhinorescuejason-cpu/jepa-video-keyframe-mcp`).  
 ⚡ **Companion Desktop Agent & JEPA Vision Router:** [rhinorescuejason-cpu/freefall-jepa](https://github.com/rhinorescuejason-cpu/freefall-jepa)
 
 ---
